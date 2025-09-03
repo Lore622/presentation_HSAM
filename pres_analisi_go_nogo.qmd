@@ -1,0 +1,735 @@
+---
+title: "HSAM: Analisi Go-NoGo"
+author: "Lorenzo Atzeni"
+format:
+  html:
+    code: false  # Nasconde completamente il codice (senza freccette)
+    theme: flatly
+    self-contained: true
+output-file: pres_analisi_go_nogo.html
+editor: visual
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE)
+```
+
+### Pre-processing, data cleaning
+
+Ho applicato una procedura simile a quella del dataframe del matching task, selezionando solo trial eseguiti correttamente (accuratezza=1) della condizione go. Inoltre ho escluso tempi di reazione estremi, definiti come valori oltre ±3 deviazioni standard dalla media per ciascun partecipante e condizione.
+
+```{r, echo=FALSE}
+library(knitr)
+
+df_go <- read.csv("C:/Users/39348/Desktop/analisi/go_unificato.csv", stringsAsFactors = FALSE, sep=";")
+x <- table(df_go$id_subj, df_go$block_order)
+
+# Prendi head e tail
+hx <- head(x)
+tx <- tail(x)
+
+# Costruzione tabella affiancata senza duplicazioni
+tabella_affiancata <- cbind(
+  ID_CNTRL = rownames(hx),
+  hx,
+  ID_HSAM = rownames(tx),
+  tx
+)
+
+# Stampa la tabella
+kable(tabella_affiancata,
+      caption = " trial per CNTRL (head) e HSAM (tail)",
+      align = rep("c", ncol(tabella_affiancata)))
+
+```
+
+Selezioniamo solo trial corretti:
+
+```{r, echo=FALSE}
+library(knitr)
+
+df_go_acc <- df_go[df_go$acc == 1 & df_go$identity == "go", ]
+
+g <- table(df_go_acc$id_subj, df_go_acc$block_order)
+
+# Prendi head e tail
+dx <- head(g)
+gx <- tail(g)
+
+# Costruzione tabella affiancata senza duplicazioni
+tabella_affiancata_2 <- cbind(
+  ID_CNTRL = rownames(dx),
+  dx,
+  ID_HSAM = rownames(gx),
+  gx
+)
+
+# Stampa la tabella
+kable(tabella_affiancata_2,
+      caption = " trial per CNTRL (head) e HSAM (tail)",
+      align = rep("c", ncol(tabella_affiancata)))
+
+
+
+
+
+```
+
+CNTRL_13 deve essere escluso perchè ha sbagliato tutti i trial eccetto 1.
+
+```{r, echo=FALSE}
+c13<-df_go_acc[df_go_acc$id_subj== "CNTRL13",]
+
+table(c13$id_subj, c13$block_order)
+
+df_go_acc <-df_go_acc[!df_go_acc$id_subj %in% c("CNTRL13"), ]
+#controllo
+
+df_go_acc$ordine<-ifelse(df_go_acc$block_order=="self-first", "TU","SCONOSCIUTO")
+
+```
+
+Eliminiamo adesso RT sotto e sopra 3 sd media ciascun partecipante e condizione:
+
+```{r, echo=FALSE}
+
+soggetti<-unique(df_go_acc$id_subj)
+ordine<-unique(df_go_acc$block_order)
+n_print <- 0
+max_print <- 10 
+
+df_go_pulito<-data.frame()
+numero_totale_out<-0
+for(s in soggetti){
+  for(i in ordine){
+    df_tr<-df_go_acc[df_go_acc$id_subj==s & df_go_acc$block_order==i,]
+    media<-mean(df_tr$rt,na.rm=T)
+    ds<-sd(df_tr$rt,na.rm=T)
+    lower<-media-3*ds
+    high<-media+3*ds
+    
+    df_clean <- df_tr[df_tr$rt >= lower & df_tr$rt <= high, ]
+    n_out<-nrow(df_tr) - nrow(df_clean)
+    numero_totale_out <- numero_totale_out + n_out
+  
+    
+     # stampa solo i primi `max_print` messaggi
+    if (n_out > 0 && n_print < max_print) {
+      cat("Soggetto", s, "- Blocco", i, ": eliminati", n_out, "outlier\n")
+      n_print <- n_print + 1
+    }
+    
+    
+    
+    df_go_pulito <-  rbind(df_go_pulito,df_clean)
+    }
+  
+}
+cat(head("Totale outlier eliminati:", numero_totale_out, "\n"))
+df_go_pulito$block_order<-NULL
+
+```
+
+Mediamente è stata eliminata una osservazione per soggetto.
+
+```{r, echo=FALSE}
+
+
+# # Calcola media e sd
+ media <- tapply(df_go_pulito$rt, df_go_pulito$ordine, mean)
+ dev_std <- tapply(df_go_pulito$rt, df_go_pulito$ordine, sd)
+# 
+# # Arrotonda a una cifra decimale
+ media <- round(media, 3)
+ dev_std <- round(dev_std, 3)
+# # Crea tabella
+ tabella_go <- data.frame(
+   Condizione = names(media),
+   Media_RT = as.numeric(media),
+   SD_RT = as.numeric(dev_std),
+   row.names = NULL
+ )
+#  Visualizza con knitr::kable
+ knitr::kable(tabella_go)
+# 
+
+df_go_hsam<-subset(df_go_pulito,df_go_pulito$group=="HSAM")
+media_go_hsam<-tapply(df_go_hsam$rt,df_go_hsam$ordine,mean)
+sd_go_hsam<-tapply(df_go_hsam$rt,df_go_hsam$ordine,sd)
+
+media_go_hsam<-round(media_go_hsam,3)
+sd_go_hsam <- round(sd_go_hsam, 3)
+
+tabella_go_hsam <- data.frame(
+  Condizione_HSAM = names(media_go_hsam),
+  Media_RT_HSAM = as.numeric(media_go_hsam),
+  SD_RT_HSAM = as.numeric(sd_go_hsam),
+  row.names = NULL
+)
+
+knitr::kable(tabella_go_hsam)
+
+df_go_cntrl<-subset(df_go_pulito,df_go_pulito$group=="CTRL")
+media_go_cntrl<-tapply(df_go_cntrl$rt,df_go_cntrl$ordine,mean)
+sd_go_cntrl<-tapply(df_go_cntrl$rt,df_go_cntrl$ordine,sd)
+
+media_go_cntrl<-round(media_go_cntrl,3)
+sd_go_cntrl <- round(sd_go_cntrl, 3)
+
+tabella_go_cntrl <- data.frame(
+  Condizione_CNTRL = names(media_go_cntrl),
+  Media_RT_CNTRL = as.numeric(media_go_cntrl),
+  SD_RT_CNTRL = as.numeric(sd_go_cntrl),
+  row.names = NULL
+)
+
+knitr::kable(tabella_go_cntrl)
+ 
+
+```
+
+Visualizziamo gli RT delle due condizioni
+
+```{r, echo=FALSE}
+#grafico
+library(ggplot2)
+
+ggplot(df_go_acc, aes(x = rt, fill = ordine, color = ordine)) +
+  geom_density(alpha = 0.4) +
+  scale_fill_manual(values = c("TU" = "cyan", "SCONOSCIUTO" = "salmon")) +
+  scale_color_manual(values = c("TU" = "cyan4", "SCONOSCIUTO" = "red3")) +
+  labs(
+    x = "RT",
+    y = "Densità",
+    fill = NULL,
+    color = NULL,
+    title = "RT Go-TU vs Go-SCONOSCIUTO"
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    legend.position = "right"
+  )
+
+```
+
+```{r,include=FALSE}
+df_go_pulito$ordine <- factor(df_go_pulito$ordine, levels = c("SCONOSCIUTO", "TU"))
+df_go_pulito$group  <- factor(df_go_pulito$group,  levels = c("CTRL", "HSAM"))
+library(brms)
+
+form<-bf(rt~ordine*group + (1+ordine|id_subj),
+         family = Gamma(link = "log"))
+
+
+myPRIORS <- c(
+  set_prior("student_t(3, 0, 1)", class = "Intercept"),
+  
+  set_prior( paste0("student_t(3, 0, .08)"), class = "b", 
+             coef = "ordineTU"),
+  set_prior( paste0("student_t(3, 0, .08)"), class = "b", 
+             coef = "groupHSAM"),
+  #set_prior( paste0("student_t(3, 0, .0055)"), class = "b", 
+  set_prior( paste0("student_t(3, 0, .08)"), class = "b", 
+             coef = "ordineTU:groupHSAM"),
+  set_prior( paste0("student_t(3, 0, 1)"), class = "sd" ),
+  set_prior(paste0("gamma(17, 34)"), class = "shape"))
+
+# Fit solo se non esiste già
+if (!file.exists("fit_go_bayes")) {
+  fit_bayes <- brm(
+    formula = form,
+    data = df_go_pulito,
+    prior = myPRIORS,
+    chains = 4,
+    cores = parallel::detectCores(),
+    iter = 4000,
+    warmup = 1000,
+    seed = 1,
+    control = list(adapt_delta = 0.99)
+  )
+  saveRDS(fit_bayes, file = "fit_go_bayes")
+} else {
+  fit_bayes <- readRDS("fit_go_bayes")
+}
+
+```
+
+Adesso fittiamo il modello:
+
+```{r, eval=FALSE, echo=TRUE}
+
+form<-bf(rt~ordine*group + (1+ordine|id_subj),
+         family = Gamma(link = "log"))
+
+myPRIORS <- c(
+  set_prior("student_t(3, 0, 1)", class = "Intercept"),
+  
+  set_prior( paste0("student_t(3, 0, .08)"), class = "b", 
+             coef = "ordineTU"),
+  set_prior( paste0("student_t(3, 0, .08)"), class = "b", 
+             coef = "groupHSAM"),
+  #set_prior( paste0("student_t(3, 0, .0055)"), class = "b", 
+  set_prior( paste0("student_t(3, 0, .08)"), class = "b", 
+             coef = "ordineTU:groupHSAM"),
+  set_prior( paste0("student_t(3, 0, 1)"), class = "sd" ),
+  set_prior(paste0("gamma(17, 34)"), class = "shape"))
+
+
+fit_bayes<- brm(
+  formula = form,
+  data = df_go_pulito,
+  prior = myPRIORS,
+  chains = 4,
+  cores = parallel::detectCores(),
+  iter = 4000,
+  warmup = 1000,
+  seed = 1,
+  control = list(adapt_delta = 0.99)
+)
+
+```
+
+```{r}
+summary(fit_bayes, prob=.9)
+pp_check(fit_bayes, ndraws = 100)
+posteriori <- as.data.frame(fit_bayes)
+b3 <- posteriori$`b_ordineTU:groupHSAM`
+b1<- posteriori$`b_ordineTU`
+```
+
+Il posterior predictive check mostra che il modello riesce a riprodurre bene i dati osservati. Osservando i parametri possiamo vedere che B1, ha una stima negativa pari a −0.04, con un intervallo di credibilità al 90% che va da −0.07 a −0.01. Data la posterior (figura in basso), è possibile calcolare la probabilità a posteriori che il parametro sia negativo o che sia postivo.
+
+```{r}
+post_b1_go<-plot(fit_bayes,variable="b_ordineTU")
+area_pos_b1<-mean(b1>0)
+
+area_neg_b1<-mean(b1<0)
+
+```
+
+La probabilità che sia negativo è di:
+
+```{r}
+area_neg_b1
+
+```
+
+Mentre la prob. a posteriori che sia positivo è di:
+
+```{r}
+area_pos_b1
+```
+
+Sulla base di queste informazioni possiamo dichiarare che date le nostre posterior, è estremamente più probabile che, i partecipanti del gruppo di controllo rispondano più rapidamente nella condizione TU rispetto a quella SCONOSCIUTO.
+
+Analogamente il parametro B3 di interazione, mostra una stima positiva di 0.03, ma l’intervallo di credibilità comprende lo zero (da −0.01 a 0.08). Andando a vedere la posterior (grafico sotto) si può poi calcolare la probabilità a posteriori che il parametro sia dentro l'intervallo nullo di +-10ms, e la probabilità che sia positivo o negativo.
+
+```{r}
+post_b3_go<-plot(fit_bayes, pars="ordineTU:groupHSAM")
+
+area_pos_b3<-mean(b3>0)
+
+area_neg_b3<-mean(b3<0)
+
+```
+
+La probabilità che B3 sia negativo è di:
+
+```{r,echo: false}
+area_neg_b3
+```
+
+Mentre la prob. a posteriori che B3 sia positivo è di:
+
+```{r}
+area_pos_b3
+```
+
+L'intervallo nullo (NI) di B3 di+-10ms è compreso tra \[-0.013 ; 0.013\] e la prob a posteriori che il parametro caschi in tale intervallo è di:
+
+```{r}
+area_NI <- mean(b3 > -0.013 & b3 <0.013)
+area_NI
+```
+
+Per B3 avevamo scelto come prior una student_t(3, 0, .08). La prob. a priori che B3 si trovasse nel NI era di
+
+```{r}
+# Parametri della prior
+df <- 3
+location <- 0
+scale <- 0.08
+
+# Intervallo nullo
+lower <- -0.013
+upper <-  0.013
+
+# Calcola la probabilità che beta3 cada nel ROPE
+prob_in_rope <- pt((upper - location)/scale, df) - pt((lower - location)/scale, df)
+prob_in_rope
+
+```
+
+Quindi possiamo concludere che aggiornando le prior con i dati raccolti, la prob. che B3 cada nel NI è aumentata di
+
+```{r}
+area_NI-prob_in_rope 
+```
+
+I dati hanno *aumentato* l'evidenza a favore dell'effetto nullo rispetto alla prior.
+
+L'analisi della distribuzione a posteriori mostra che:
+
+-   La probabilità che β₃ sia positivo è 89.1%, mentre quella che sia negativo è 10.9%.
+
+-   La probabilità che β₃ cada nel "null interval" (NI) di ±10ms (cioè un effetto trascurabile) è 17.9%.
+
+-   A confronto, la probabilità a priori che β₃ fosse nel NI era 11.8% , per cui i dati hanno lievemente aumentato l’evidenza a favore di un effetto nullo, con un incremento rispetto alla prior.
+
+```{r}
+library(ggplot2)
+library(dplyr)
+
+# Calcolo densità
+dens <- density(b3)
+df_dens <- data.frame(x = dens$x, y = dens$y)
+
+# Intervallo nullo (NI: ±0.013)
+df_null <- df_dens %>% filter(x > -0.013 & x < 0.013)
+
+# Intervallo positivo (β₃ > 0)
+df_pos <- df_dens %>% filter(x > 0)
+
+# Plot
+ggplot(df_dens, aes(x = x, y = y)) +
+  geom_area(data = df_pos, aes(x = x, y = y), fill = "lightblue", alpha = 0.5) +
+  geom_area(data = df_null, aes(x = x, y = y), fill = "red", alpha = 0.6) +
+  geom_line(color = "black", size = 0.6) +
+  geom_vline(xintercept = 0, linetype = "dotted", color = "grey30") +
+
+  # Etichetta area nulla: spostata a sinistra (x = -0.03)
+  annotate("label", x = -0.03, y = max(df_dens$y) + 0.8,
+           label = paste0("P(-0.013 < β3 < 0.013) = ", round(area_NI, 3)),
+           fill = "red", color = "white", size = 4, label.size = NA) +
+
+  # Etichetta area positiva: spostata più a sinistra (x = 0.07)
+  annotate("label", x = 0.07, y = max(df_dens$y) + 0.8,
+           label = paste0("P(β3 > 0) = ", round(area_pos_b3, 3)),
+           fill = "lightblue", color = "black", size = 4, label.size = NA) +
+
+  labs(title = expression("Distribuzione a Posteriori di " * beta[3]),
+       x = expression(beta[3] * " (interazione TU × Gruppo)"),
+       y = "Densità") +
+  theme_minimal(base_size = 14) +
+  coord_cartesian(ylim = c(0, max(df_dens$y) + 1.5))
+
+
+```
+
+Calcoliamo R2
+
+```{r}
+library(performance)
+
+performance( fit_bayes, metrics = "R2" )
+
+```
+
+Oltre `R2`, che considera la variabilità spiegata da tutto il modello, abbiamo anche `R2 (marg.)` che considera solo la varianza della parte fissa del modello ([Nakagawa et al., 2017](file:///C:/Users/39348/Downloads/matching01%20(1)%20(1).html#ref-nakagawa+al:2017)).
+
+Analisi variabilità individuale
+
+```{r}
+library(dplyr)
+library(ggplot2)
+library(brms)
+
+# 1. Estrai i fitted values dal modello bayesiano
+fitted_values <- fitted(fit_bayes, summary = TRUE)
+
+# 2. Aggiungili al dataset (df_go_pulito deve avere lo stesso ordine!)
+df_go_pulito$fitted <- fitted_values[, "Estimate"]
+
+# 3. Crea dataset con media per soggetto e condizione
+df_plot_go <- df_go_pulito %>%
+  group_by(id_subj, ordine, group) %>%
+  summarise(mean_fitted = mean(fitted), .groups = "drop")
+
+# 4. Plot della variabilità individuale
+ggplot(df_plot_go, aes(x = ordine, y = mean_fitted, group = id_subj, color = id_subj)) +
+  geom_line(size = 1) +
+  geom_point(size = 2) +
+  facet_wrap(~ group) +
+  labs(
+    x = "Identity",
+    y = "Predicted Reaction Time"
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(legend.position = "none")
+
+
+```
+
+Model weights e LOO
+
+```{r}
+library(parallel)
+library(loo)
+
+
+
+# ---- MODELLO NULL ----
+if (file.exists("fit_go_null.rds")) {
+  fit_go_null <- readRDS("fit_go_null.rds")
+} else {
+  fit_go_null <- brm(
+    formula = rt ~ (1 + ordine | id_subj),
+    data = df_go_pulito,
+    family = Gamma(link = "log"),
+    prior = subset(myPRIORS , class %in% c("Intercept", "sd", "shape")),
+    iter = 4000,
+    warmup = 1000,
+    chains = 4,
+    cores = detectCores(),
+    seed = 1,
+    control = list(adapt_delta = 0.99)
+  )
+  saveRDS(fit_go_null, "fit_go_null.rds")
+}
+
+# ---- MODELLO ADDITIVO ----
+if (file.exists("fit_go_add.rds")) {
+  fit_go_add <- readRDS("fit_go_add.rds")
+} else {
+  fit_go_add <- brm(
+    formula = rt ~ ordine + group + (1 + ordine | id_subj),
+    data = df_go_pulito,
+    family = Gamma(link = "log"),
+    prior = subset(myPRIORS , coef != "ordineTU:groupHSAM"),
+    iter = 4000,
+    warmup = 1000,
+    chains = 4,
+    cores = detectCores(),
+    seed = 1,
+    control = list(adapt_delta = 0.99)
+  )
+  saveRDS(fit_go_add, "fit_go_add.rds")
+}
+
+# ---- MODELLO INTERAZIONE (COMPLETO) ----
+# Presuppone che tu abbia già fit_bayes. In caso contrario, rinomina o adatta il nome sotto
+fit_go_full <- fit_bayes  # oppure: readRDS("fit_go_full.rds") se già salvato
+
+# ---- MODEL COMPARISON ----
+loo_go_list <- list(
+  null = loo(fit_go_null),
+  add  = loo(fit_go_add),
+  int  = loo(fit_go_full)
+)
+
+weights_go <- loo_model_weights(loo_go_list, method = "stacking")
+weights_go
+# ---- SALVATAGGIO ----
+saveRDS(loo_go_list, "loo_go_list.rds")
+saveRDS(weights_go, "weights_go.rds")
+```
+
+```{r}
+# Estrai LOO e SE
+LOO_values <- sapply(loo_go_list, function(x) x$estimates["elpd_loo", "Estimate"])
+SE_values  <- sapply(loo_go_list, function(x) x$estimates["elpd_loo", "SE"])
+W_values   <- as.numeric(weights_go)
+
+# Crea dataframe
+df_models <- data.frame(
+  Model = c("M-NULL", "M001", "M000"),
+  LOO = round(LOO_values[c("int", "add", "null")], 1),
+  SE = round(SE_values[c("int", "add", "null")], 1),
+  W = ifelse(W_values[c("int", "add", "null")] < 0.001, "<.001", 
+             format(round(W_values[c("int", "add", "null")], 3), nsmall = 3))
+)
+
+# Assicurati che i pesi esistano
+W_go <- weights_go   # alias, così usi lo stesso nome della parte sotto
+
+
+```
+
+**Analisi Accuratezza**
+
+Per l’analisi della **probabilità di risposta corretta** nei trial *Go*, è stato utilizzato un **modello bayesiano di regressione logistica a effetti misti** implementato in *brms*.
+
+**Distribuzione:** Bernoulli (risposta corretta = 1, errata = 0).
+
+**Link function:** logit, che trasforma la probabilità di risposta corretta in log-odds.
+
+**Struttura del modello:**
+
+acc∼identity_label×group+(1+identity_label∣id_subj)
+
+con **intercetti e slope random** per ciascun partecipante.
+
+**Priors (debolmente informative, centrate su valori plausibili):**
+
+-    **Intercept:** `student_t(3, 1.4, 1.0)` → corrisponde a una probabilità di base attesa attorno all’80% di accuratezza nei controlli nella condizione *SCONOSCIUTO*.
+
+-   **identity_labelTU:** `student_t(3, 0.8, 0.5)` → riflette l’aspettativa che la condizione *TU* migliori l’accuratezza rispetto a *SCONOSCIUTO*.
+
+-   **groupHSAM:** `student_t(3, 0.0, 0.5)` → prior scettica, senza aspettative di differenze tra HSAM e controlli nella condizione baseline.
+
+-   **Interazione identity_labelTU × groupHSAM:** `student_t(3, 0.7, 0.5)` → ipotizza un possibile vantaggio addizionale dei soggetti HSAM nei trial *TU*, pur con ampia incertezza.
+
+-   **sd:** `student_t(3, 0, 1)` → prior debole per la variabilità interindividuale (random effects).
+
+## Analisi Omissioni (Go/No-Go)
+
+Le omissioni (mancata risposta = 1, risposta presente = 0) sono state analizzate con un **modello analogo**.
+
+**Distribuzione:** Bernoulli.
+
+**Link function:** logit.
+
+**Struttura del modello:**
+
+missed∼identity_label×group+(1+identity_label∣id_subj)
+
+**Priors:**
+
+-    **Intercept:** `student_t(3, -1.4, 1.0)` → corrisponde a una probabilità di base attesa attorno al 20% di omissioni nei controlli, condizione *SCONOSCIUTO*.
+
+-   **identity_labelTU:** `student_t(3, 0.5, 0.5)` → ipotesi che i trial *TU* riducano la probabilità di omissioni rispetto a *SCONOSCIUTO* (coefficiente negativo atteso).
+
+-   **groupHSAM:** `student_t(3, 0, 0.5)` → prior scettica, senza aspettative di differenze globali tra i gruppi.
+
+-   **Interazione identity_labelTU × groupHSAM:** `student_t(3, -0.5, 0.5)` → riflette la possibilità che gli HSAM omettano ancora meno risposte nei trial *TU*, pur senza forte vincolo informativo.
+
+```{r}
+############### accuratezza 
+library(brms)
+library(performance)
+
+# Escludi CNTRL13
+df_go <- df_go[!df_go$id_subj %in% "CNTRL13", ]
+
+# Filtra solo trial GO
+df_go_acc <- df_go[df_go$identity == "go" & !is.na(df_go$acc), ]
+
+# Definisci label condizione
+df_go_acc$identity_label <- ifelse(df_go_acc$block_order == "self-first", "TU", "SCONOSCIUTO")
+df_go_acc$identity_label <- factor(df_go_acc$identity_label, levels = c("SCONOSCIUTO", "TU"))
+df_go_acc$group <- factor(df_go_acc$group, levels = c("CTRL", "HSAM"))
+
+# Check accuratezza
+table(df_go_acc$acc)
+
+# Priori
+priori_acc_go <- c(
+  set_prior("student_t(3, 1.4, 1.0)", class = "Intercept"),                    # baseline 80%
+  set_prior("student_t(3, 0.8, 0.5)", class = "b", coef = "identity_labelTU"), # TU migliora la performance
+  set_prior("student_t(3, 0.0, 0.5)", class = "b", coef = "groupHSAM"),        # nessuna differenza nel baseline
+  set_prior("student_t(3, 0.7, 0.5)", class = "b", coef = "identity_labelTU:groupHSAM"), # HSAM meglio su TU
+  set_prior("student_t(3, 0, 1)", class = "sd")                                # variazione tra soggetti
+)
+####
+
+if (!file.exists("fit_acc_go.rds")) {
+  fit_acc_go <- brm(
+  formula = acc ~ identity_label * group + (1 + identity_label | id_subj),
+  data = df_go_acc,
+  family = bernoulli(link = "logit"),
+  prior = priori_acc_go,
+  chains = 4,
+  iter = 4000,
+  warmup = 1000,
+  cores = parallel::detectCores(),
+  control = list(adapt_delta = 0.99),
+  seed = 123
+)
+  saveRDS(fit_acc_matching, "fit_acc_go.rds")
+} else {
+  fit_acc_go <- readRDS("fit_acc_go.rds")
+}
+
+# Output
+summary(fit_acc_go, prob = .9)
+
+library(performance)
+performance(fit_acc_go, metrics = "R2")
+
+```
+
+-   **Intercept (3.86, 95% CI \[2.77, 5.06\])**\
+    Nei controlli, condizione *SCONOSCIUTO*, la probabilità di risposta corretta è alta, coerente con il fatto che i trial *Go* sono relativamente semplici.
+
+-   **identity_labelTU (+0.89, 95% CI \[0.15, 1.72\])**\
+    Nei controlli, i trial *TU* mostrano un incremento di accuratezza rispetto a i trial *SCONOSCIUTO*. L’intervallo non include 0
+
+-   **groupHSAM (–0.71, 95% CI \[–2.20, 0.37\])**\
+    Nella condizione *SCONOSCIUTO*, gli HSAM tendono ad avere una probabilità di risposta corretta leggermente più bassa rispetto ai controlli, ma l’intervallo credibile è ampio e comprende valori nulli.
+
+-   **Interazione TU × HSAM (–0.16, 95% CI \[–1.40, 0.84\])**\
+    Non emerge un effetto chiaro: l’intervallo credibile è centrato vicino allo zero e resta ampio. Non vi è evidenza che l’effetto di vantaggio TU differisca tra HSAM e controlli.
+
+```{r}
+######missed
+# Crea colonna missed
+df_go$missed <- ifelse(df_go$identity == "go" & is.na(df_go$rt), 1, 0)
+
+# Filtra solo i Go trial
+df_miss_go <- df_go[df_go$identity == "go", ]
+
+# Etichette
+df_miss_go$identity_label <- ifelse(df_miss_go$block_order == "self-first", "TU", "SCONOSCIUTO")
+df_miss_go$identity_label <- factor(df_miss_go$identity_label, levels = c("SCONOSCIUTO", "TU"))
+df_miss_go$group <- factor(df_miss_go$group, levels = c("CTRL", "HSAM"))
+
+# Priori
+priori_miss_go <- c(
+  set_prior("student_t(3, -1.4, 1.0)", class = "Intercept"),                   # baseline missed 20%
+  set_prior("student_t(3, 0.5, 0.5)", class = "b", coef = "identity_labelTU"), # meno omissioni su TU
+  set_prior("student_t(3, 0, 0.5)", class = "b", coef = "groupHSAM"),          # no effetto gruppo
+  set_prior("student_t(3, -0.5, 0.5)", class = "b", coef = "identity_labelTU:groupHSAM") # interazione
+)
+
+#########
+
+
+if (!file.exists("fit_miss_go.rds")) {
+  fit_miss_go <- brm(
+  formula = missed ~ identity_label * group + (1 + identity_label | id_subj),
+  data = df_miss_go,
+  family = bernoulli(link = "logit"),
+  chains = 4,
+  iter = 4000,
+  warmup = 1000,
+  cores = parallel::detectCores(),
+  control = list(adapt_delta = 0.99),
+  seed = 42
+)
+  saveRDS(fit_miss_go, "fit_miss_go.rds")
+} else {
+  fit_miss_go <- readRDS("fit_miss_go.rds")
+}
+
+# Output
+summary(fit_miss_go,prob=.9)
+
+library(performance)
+performance(fit_miss_go, metrics = "R2")
+
+```
+
+-   **Intercept (–4.20, 95% CI \[–5.58, –2.99\])**\
+    Indica una probabilità di omissione bassa nei controlli nella condizione *SCONOSCIUTO* (logit –4.20 ≈ 1–2%). L’intervallo credibile è stretto e non include valori più alti, quindi il livello di base appare ben definito.
+
+-   **identity_labelTU (–0.35, 95% CI \[–1.35, 0.46\])**
+
+    La stima punta verso meno omissioni nella condizione *TU* rispetto a *SCONOSCIUTO* per partecipanti gruppo controllo, ma l’intervallo di credibilità è ampio e include lo zero.
+
+-   **groupHSAM (+0.64, 95% CI \[–0.45, 2.18\])**\
+    Tendenza debole a un tasso di omissioni più alto negli HSAM rispetto ai controlli (condizione baseline *SCONOSCIUTO*), ma l’intervallo di credibilità comprende lo zero
+
+-   **Interazione TU × HSAM (+0.04, 95% CI \[–0.85, 1.17\])**\
+    La stima è praticamente nulla, con un intervallo molto ampio. Non c’è alcuna evidenza chiara che la differenza *TU vs SCONOSCIUTO* vari tra HSAM e controlli.
+
+<a href="pres_analisi_matching.html" class="btn btn-primary">← Torna indietro</a>

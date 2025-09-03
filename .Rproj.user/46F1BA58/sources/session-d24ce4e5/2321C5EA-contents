@@ -1,0 +1,413 @@
+---
+title: "Analisi Dati Matching Task"
+author: "massimiliano pastore"
+format: 
+  html:
+    html-math-method: mathjax
+    fig-cap-location: bottom
+    crossref:
+      fig-title: "Figura"
+      fig-prefix: "Figura"
+editor: source
+self-contained: true
+bibliography: matching.bib
+csl: apa.csl
+---
+
+```{r, include=FALSE}
+
+library(knitr)
+opts_chunk$set(fig.width=5,fig.height=4,echo=FALSE,fig.lp="fig:",fig.align='center',prompt=FALSE,comment=NA,message=FALSE,fig.pos="!t",results="hide", cache = TRUE)
+
+```
+
+
+```{r init}
+rm( list = ls() )
+
+main <- "~/lavori/giovanni/atzeni/"
+if (grepl("cox",Sys.info()["user"])) main <- gsub("~","~/MEGA",main)
+datadir <- paste0( main, "data/" )
+# KUtils::pulizia(paste(main,"knitr/",sep=""),c("Rnw","bib","Qmd","html","csl")) 
+esegui <- FALSE
+
+ITER <- 4000
+WARMUP <- 1000
+LEVEL <- .9
+PROBS <- c( (1-LEVEL)/2,1-(1-LEVEL)/2 )
+
+```
+
+
+```{r functions}
+# ++++++++++++++++++++++++++
+#' @name numeriAPA
+#' @description Toglie lo zero dagli indici inclusi nell'intervallo [0,1], secondo norme APA
+numeriAPA <- function(x) {
+  if (x > .001) {
+    y <- gsub("0\\.","\\.",as.character(x))
+  } else {
+    y <- "< .001"
+  }
+  return(y)
+  
+}
+
+```
+
+## Input data e Pre processing
+
+```{r}
+
+library(readr)
+X <- read_csv(paste0( datadir, "matching_task_unificato.csv" ))
+X$matching_label <- factor( gsub( " TU", "", gsub(" SCONOSCIUTO","", X$identity )) )
+X$identity_label <- factor( gsub("matching ","",gsub("non-matching ","",X$identity)) )
+
+TRIALtab <- table(X$id_subj,X$group)
+n <- apply( TRIALtab, 2, function(x){
+  sum(x!=0)
+})
+
+
+```
+
+Il file di riferimento è `matching_task_unificato.csv` che include `r nrow(X)` righe $\times$ `r ncol(X)` colonne relative a `r length(unique(X$id_subj))` soggetti, `r n[1]` per gruppo. 
+
+Dal momento che abbiamo una variabile (`identity`) che include sia la codifica di `identity` (`r unique(X$identity_label)`) che quella di `matching` (`r unique(X$matching_label)`) creiamo due nuove variabili: `identity_label` e `matching_label` definite in base ai due valori possibili per ciascuna di esse. Quindi consideriamo solo le `r sum(X$matching_label=="matching")` righe relative alla condizione `matching`. 
+
+Le medie e ds dei RT complessivi rispetto a `identity` e `accuracy` sono:
+```{r, results='markup'}
+library( kableExtra )
+
+X <- subset(X,matching_label == "matching")
+
+TOTAL <- aggregate( rt ~ identity_label*acc, data = X, FUN = mean )
+TOTAL$sd <- aggregate( rt ~ identity_label*acc, data = X, FUN = sd )$rt
+colnames(TOTAL) <- c("Identity", "Accuracy", "RT mean", "RT sd")
+
+kable( TOTAL, digits = 3 )
+
+
+```
+rispetto a `identity` e `group`:
+
+```{r,results='markup'}
+
+PERGROUP <- aggregate( rt ~ identity_label*group, data = X, FUN = mean )
+PERGROUP$sd <- aggregate( rt ~ identity_label*group, data = X, FUN = sd )$rt
+colnames(PERGROUP) <- c("Identity", "Group", "RT mean", "RT sd")
+
+kable( PERGROUP, digits = 3 )
+  
+```
+
+
+```{r data cleaning}
+
+
+X1 <- subset( X, acc == 1 )
+mrt <- mean(X1$rt, na.rm = TRUE)
+srt <- sd(X1$rt, na.rm = TRUE)
+rtLIM <- c( mrt - 3*srt, mrt + 3*srt )
+
+Z <- subset(X1, (rt>=rtLIM[1]) & (rt<=rtLIM[2]) )
+
+
+```
+
+A questo punto, escludiamo le  `r nrow(subset(X, acc == 0))` righe relative ad `accuracy` 0, e `r nrow(subset(X1, (rt<rtLIM[1]) | (rt>rtLIM[2]) ))` righe relative a valori più estremi di $\overline{x} \pm 3 \times sd$ ovvero fuori dall'intervallo [`r round(rtLIM,3)`].
+
+Dopo questa operazione, rimangono `r nrow(Z)` righe sulle quali abbiamo le seguenti medie e ds:
+
+```{r, results='markup'}
+
+TOTALz <- aggregate( rt ~ identity_label, data = Z, FUN = mean )
+TOTALz$sd <- aggregate( rt ~ identity_label, data = Z, FUN = sd )$rt
+colnames(TOTALz) <- c("Identity", "RT mean", "RT sd")
+
+kable( TOTALz, digits = 3 )
+
+PERGROUPz <- aggregate( rt ~ identity_label*group, data = Z, FUN = mean )
+PERGROUPz$sd <- aggregate( rt ~ identity_label*group, data = Z, FUN = sd )$rt
+colnames(PERGROUPz) <- c("Identity", "Group", "RT mean", "RT sd")
+
+kable( PERGROUPz, digits = 3 )
+
+
+```
+
+**NOTA**: A me rimangono più osservazioni e quindi medie e sd sono leggermente diverse. 
+
+Procediamo con la rappresentazione dei RT nella condizione `matching`:
+
+```{r}
+#| label: fig-density
+#| fig-cap: "Distribuzioni dei RT nella condizione matching. A sinistra SCONOSCIUTO vs TU, a destra CTRL vs HSAM."
+#| fig-width: 8
+#| fig-align: center
+
+library( ggplot2 )
+library( cowplot )
+
+plot_grid(
+ggplot( Z, aes( rt, color = identity_label, fill = identity_label ) ) + theme_minimal() + geom_density( alpha = .4 ) + theme( legend.title = element_blank(), legend.position = "bottom" ) + xlab("reaction time") + ggtitle(paste0("RT matching: ", paste(levels(Z$identity_label),collapse = " vs ") )),
+
+ggplot( Z, aes( rt, color = group, fill = group ) ) + theme_minimal() + geom_density( alpha = .4 ) + theme( legend.title = element_blank(), legend.position = "bottom" ) + xlab("reaction time") + ggtitle(paste0("RT matching: ", paste(unique(Z$group),collapse = " vs ") )) + scale_fill_brewer(palette="BuPu") + scale_color_brewer(palette="BuPu")
+  
+)
+
+
+```
+
+## Model fitting
+
+Fittiamo il modello utilizzando le prior definite per la power analysis [@atzeni+al:2025] con `iter` = `r ITER` (iterazioni) e `warmup` = `r WARMUP`:
+
+```{r fit, echo=TRUE, eval=FALSE}
+
+library( brms)
+
+model_formula <- bf( rt ~ identity_label*group +
+                             (1+identity_label|id_subj) )
+
+myPriors <- c(
+  set_prior("student_t(3, 0, 1)", class = "Intercept"),
+  set_prior("student_t(3, 0, 0.08)", class = "b", coef = "identity_labelTU"),
+  set_prior("student_t(3, 0, 0.08)", class = "b", coef = "groupHSAM"),
+  set_prior("student_t(3, 0, 0.08)", class = "b", coef = "identity_labelTU:groupHSAM"),
+  set_prior("student_t(3, 0, 1)", class = "sd"),
+  set_prior("gamma(17,17)", class = "shape")
+)
+
+fit <- brm( model_formula, data = X, cores = parallel::detectCores(), 
+            family = Gamma( link = "log" ), iter = ITER, 
+            warmup = WARMUP, prior = myPriors, seed = 1 )
+
+```
+
+```{r, message=FALSE}
+
+library( brms)
+if (esegui) {
+
+  model_formula <- bf( rt ~ identity_label*group + (1+identity_label|id_subj) )
+  
+  myPriors <- c(
+    set_prior("student_t(3, 0, 1)", class = "Intercept"),
+    set_prior("student_t(3, 0, 0.08)", class = "b", coef = "identity_labelTU"),
+    set_prior("student_t(3, 0, 0.08)", class = "b", coef = "groupHSAM"),
+    set_prior("student_t(3, 0, 0.08)", class = "b", coef = "identity_labelTU:groupHSAM"),
+    set_prior("student_t(3, 0, 1)", class = "sd"),
+    set_prior("gamma(17,17)", class = "shape")
+  )
+  
+  fit_null <- brm( rt ~ (1+identity_label|id_subj), data = Z, cores = parallel::detectCores(), family = Gamma( link = "log" ), iter = ITER,  warmup = WARMUP, prior = subset(myPriors, class == "Intercept" | class == "sd" | class == "shape" ), seed = 1 )
+  
+  fit_add <- brm( rt ~  identity_label+group + (1+identity_label|id_subj), data = Z, cores = parallel::detectCores(), family = Gamma( link = "log" ), iter = ITER, warmup = WARMUP, prior = subset( myPriors, coef != "identity_labelTU:groupHSAM"), seed = 1 )
+
+  fit <- brm( model_formula, data = Z, cores = parallel::detectCores(),  family = Gamma( link = "log" ), iter = ITER, warmup = WARMUP, prior = myPriors, seed = 1 )
+  
+  #fit_def_prior <- brm( model_formula, data = Z, cores = parallel::detectCores(), family = Gamma( link = "log" ), iter = ITER,  warmup = WARMUP, seed = 1 )
+
+  looList <- list( null = loo(fit_null), add = loo(fit_add), int = loo(fit))
+
+  save( fit, looList, file = paste0(datadir,"R01_fit.rda") )  
+} else {
+  load( paste0(datadir,"R01_fit.rda") )
+  W <- loo_model_weights( looList )
+}
+
+```
+
+Otteniamo i seguenti parametri, perfettamente in linea con quelli di Lorenzo, anche se non esattamente uguali dato che il numero di osservazioni usate è leggermente diverso:
+```{r,results='markup'}
+
+options( width = 100)
+summary( fit, prob = LEVEL )
+
+```
+
+Dalla @fig-ppcheck vediamo che le previsioni del modello (rappresentate dalle linee azzurre) sono perfettamente in linea con i dati osservati (linea scura).
+
+```{r}
+#| label: fig-ppcheck
+#| fig-cap: "Posterior Predictive Check del modello sui tempi di reazione. La linea scura è la densità dei RT osservati, le linee azzurre sono le densità ottenuta sulla base dei parametri del modello."
+
+pp_check( fit, ndraws = 30 )
+```
+
+
+**Model fit**
+
+Come misura di fit, utilizziamo il *Bayesian R-squared* [@gelman+al:2019]:  
+```{r}
+#| echo: true
+#| results: markup
+library( performance )
+performance( fit, metrics = "R2" )
+
+```
+```{r}
+R2 <- performance( fit, metrics = "R2" )
+```
+
+
+oltre `R2`, che considera la variabilità spiegata da tutto il modello, abbiamo anche `R2 (marg.)` che considera solo la varianza della parte fissa del modello [@nakagawa+al:2017]. Dal confronto tra i due indici emerge che circa il `r round(with( R2,R2_marginal/R2 )*100)`% della variabilità è a carico della parte random.
+
+
+**Individual variability**
+
+Analizziamo la variabilità individuale. In @fig-individual sono messi a confronto i valori attesi dal modello nelle condizioni `r paste(levels(Z$identity_label),collapse = " e ")` per ciascun soggetto dei due gruppi, `r unique(Z$group)[1]` (a sinistra) e `r unique(Z$group)[2]` a (destra). 
+
+```{r}
+#| label: fig-individual
+#| fig.width: 6
+#| fig.cap: "Valori attesi nelle due condizioni per ciascuno dei due gruppi: `CTRL` (a sinistra) e `HSAM` (a destra)."
+
+sData <- unique( Z[,c("identity_label","group","id_subj")])
+
+PPsubj <- data.frame( posterior_predict( fit, newdata = sData ) )
+sData$hat_rt <- apply( PPsubj, 2, mean )
+
+
+ggplot(sData, aes(identity_label, hat_rt, group = id_subj, color = id_subj ) ) + theme_minimal() + facet_wrap( ~ group) + geom_line() + geom_point() + guides( color = "none" ) + xlab("Identity") + ylab("Reaction Time")
+
+
+
+```
+
+
+## Model comparison
+
+Per aggiungere una valutazione quantitativa dell'evidenza dell'interazione, ho eseguito altri due modelli: 
+ 
+ 1. Il modello nullo, ovvero il modello senza predittori, solo con la parte random:
+```{r, results='markup'}
+
+cat( paste0("   ",gsub("identity_label \\* group \\+ ","",as.character( formula( fit ) )[1])) , "\n" )
+
+```
+ 
+ 2. Il modello additivo, ovvero il modello che non include l'effetto di interazione:
+```{r, results='markup'}
+
+cat( paste0("   ",gsub("\\*","\\+",as.character( formula( fit ) )[1])), "\n")
+
+```
+ 
+ Per confrontare i modelli, prima di tutto calcoliamo i *Leave-one-out Information Criteria*  [LOO; @vehtari+al:2017]
+ 
+```{r, echo=TRUE,eval=FALSE}
+
+  looList <- list( 
+    null = loo(fit_null), 
+    add = loo(fit_add), 
+    int = loo(fit)
+  )
+
+
+```
+ 
+ 
+ poi, sulla base di questi, calcoliamo i *model weights*  [ @wagenmakers+farrell:2004; @burnham+al:2011; @yao+al:2018] che risultano i seguenti:
+
+```{r,results='markup',echo=TRUE}
+loo_model_weights( looList ) 
+```
+
+Da questi valori si ottengono le *relative evidence*, semplicemente mettendoli a rapporto; graficamente  
+```{r}
+#| label: fig-relativeEvidence
+#| fig-cap: "Matrice delle log-relative evidence per il confronto tra i modelli. null = null model, add = additive model, int = interaction model."
+
+library(ADati)
+plot_relative_evidence( W[] )
+
+```
+
+La matrice rappresenta i logaritmi dei rapporti tra il weight del modello sulla riga e quello del modello in colonna; colori tendenti al rosso indicano una maggiore evidenza relativa del modello sulla riga, colori tendenti al blu una maggiore evidenza del modello sulla colonna.
+
+Sulla base di questi rapporti è possibile sostenere che il modello di interazione ($w_{\text{int}}$ = `r numeriAPA(round(W["int"],3))`) è `r as.character(round(W["int"]/W["add"]))` volte -- oppure `r round(log(W["int"]/W["add"]))` log-volte -- più evidente del modello additivo ($w_{\text{add}}$ = `r numeriAPA(W["add"])`). 
+
+Osservando la matrice si vede anche che il modello additivo ha evidenza più bassa anche del modello nullo.
+
+## Analisi dell'interazione
+
+Prima di tutto rappresentiamo graficamente i valori attesi dal modello di interazione:
+
+```{r}
+#| label: fig-interaction
+#| fig-cap: !expr paste0("Interazione `identity` $\\times$ `group`; rappresentazione dei valori attesi con ",LEVEL*100,"% *Credible Interval*.")
+
+GG <- plot( conditional_effects( fit ), plot = FALSE )
+
+GG$`identity_label:group` + theme_minimal() + xlab("Identity") + ylab("Reaction Time")
+
+GGdata <- GG$`identity_label:group`$data
+
+```
+
+Si vede che nella condizione `TU` il gruppo `HSAM` ha tempi mediamente più bassi di circa `r abs(round(diff(subset(GGdata,identity_label=="TU")$estimate__),3))*1000` ms.
+
+Per calcolare la probabilità delle differenze tra i due gruppi estraiamo la *Posterior Predictive Distribution* dei RT nelle quattro condizioni 
+
+```{r}
+#| echo: true
+
+newData <- expand.grid(
+  identity_label = levels(Z$identity_label),
+  group = unique(Z$group)
+)
+PP <- data.frame( posterior_predict( fit, newdata = newData, re.form = NA ))
+colnames(PP) <- paste(newData$identity_label,newData$group,sep="_")
+
+
+```
+
+poi calcoliamo le posterior delle differenze tra i due gruppi nelle due condizioni (`r levels(Z$identity_label)`):
+
+```{r}
+#| echo: true
+
+PP$delta_TU <- apply( PP[,grep("TU",colnames(PP))],1,function(x){
+  x[1]-x[2]
+}) * 1000
+
+DD <- density( PP$delta_TU )
+DD <- data.frame(rt=DD$x,d=DD$y)
+DD$area <- with(DD, ifelse( rt > 0, d, 0) )
+DD$identity <- "TU"
+
+PP$delta_SCONOSCIUTO <- apply( PP[,grep("SCONOSCIUTO",colnames(PP))],1,function(x){
+  x[1]-x[2]
+}) * 1000
+
+DDs <- density( PP$delta_SCONOSCIUTO )
+DDs <- data.frame(rt=DDs$x,d=DDs$y)
+DDs$area <- with(DDs, ifelse( rt > 0, d, 0) )
+DDs$identity <- "SCONOSCIUTO"
+
+```
+
+e le rappresentiamo graficamente.
+```{r, fig.width=7}
+#| label: fig-deltapost
+#| fig-cap: "Distribuzioni a posteriori delle differenze tra i due gruppi nella condizione `SCONOSCIUTO` (a sinistra) e `TU` (a destra)."
+
+
+
+
+DD <- rbind( DD, DDs ); rm(DDs)
+
+
+ggplot( DD, aes(rt,d,ymin=0,ymax=area) ) + theme_minimal() + facet_wrap(~identity) + geom_ribbon( fill = "red") + geom_line() + xlab("Reaction Time difference") + ylab("Density")
+
+delta_TU <- sum(PP$delta_TU>0)/nrow(PP)
+delta_SCONOSCIUTO <- sum(PP$delta_SCONOSCIUTO>0)/nrow(PP)
+
+```
+IL risultato è che abbiamo una probabilità pari a `r numeriAPA(round(delta_TU,2))` che il RT del gruppo `HSAM` sia minore di quello del gruppo `CTRL` nella condizione `TU`, mentre nella condizione `SCONOSCIUTO` tale probabilità è `r numeriAPA(round(delta_SCONOSCIUTO,2))`. In altre parole, tra la condizione `SCONOSCIUTO` e la condizione `TU`, la probabilità che i soggetti `HSAM` abbiano un RT minore dei soggetti `CTRL`, aumenta circa del `r round((delta_TU-delta_SCONOSCIUTO)/delta_SCONOSCIUTO*100)`%.    
+
+
+

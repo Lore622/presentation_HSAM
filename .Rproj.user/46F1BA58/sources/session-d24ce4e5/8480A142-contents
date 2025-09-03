@@ -1,0 +1,168 @@
+
+
+birth_dates_hsam <- c(
+  "21/04/1974",
+  "18/06/1989",
+  "10/01/1986",
+  "28/05/1989",
+  "20/08/1984", #HM07
+  "22/08/1992",
+  "20/04/1981",
+  "28/09/1982",
+  "26/08/1972",
+  "01/06/1981",
+  "9/09/1993",
+  "8/10/1978",
+  "24/03/1990", #HM16
+  "18/04/1982"
+)
+
+# Conversione a formato Date
+birth_dates_hsam <- as.Date(birth_dates_hsam, format = "%d/%m/%Y")
+
+# Data del test facciamo una media 
+reference_date <- as.Date("2025-04-01") 
+
+# Calcolo età in anni decimali
+ages_hsam <- as.numeric(difftime(reference_date, birth_dates_hsam, units = "days")) / 365.25
+ages_hsam
+# Statistiche descrittive
+mean_age <- round(mean(ages_hsam), 1)
+mean_age
+sd_age <- round(sd(ages_hsam), 1)
+sd_age
+range_age <- paste0(floor(min(ages_hsam)), "–", ceiling(max(ages_hsam)))
+range_age
+n_subjects <- length(ages_hsam)
+n_subjects
+# Output
+cat("N =", n_subjects, "\n")
+cat("Età media:", mean_age, "anni\n")
+cat("Deviazione standard:", sd_age, "anni\n")
+cat("Range:", range_age, "anni\n")
+
+birth_dates_cntrl <- c(
+  "19/06/1989", "28/04/1974", "31/12/1978", "01/12/1981",
+  "25/08/1993", "13/11/1987", "17/12/1976", "29/11/1990",
+  "22/10/1992", "27/08/1985", "19/06/1980", "13/01/1995",
+  "25/11/1984", "11/03/1981"
+)
+
+# Conversione date
+birth_dates_cntrl <- as.Date(birth_dates_cntrl, format = "%d/%m/%Y")
+
+# Data centrale del testing
+reference_date <- as.Date("2025-06-01")
+
+# Età in anni decimali
+ages_cntrl <- as.numeric(difftime(reference_date, birth_dates_cntrl, units = "days")) / 365.25
+
+# Statistiche
+mean_age_cntrl <- round(mean(ages_cntrl), 1)
+sd_age_cntrl <- round(sd(ages_cntrl), 1)
+range_age_cntrl <- paste0(floor(min(ages_cntrl)), "–", ceiling(max(ages_cntrl)))
+n_cntrl <- length(ages_cntrl)
+
+# Output
+cat("N =", n_cntrl, "\n")
+cat("Età media:", mean_age_cntrl, "anni\n")
+cat("Deviazione standard:", sd_age_cntrl, "anni\n")
+cat("Range:", range_age_cntrl, "anni\n")
+
+
+#scolarità hsam
+scol_hsam <- c(21, 23, 18, 18, 18, 18, 23, 18, 18, 18, 18, 16, 16, 16)
+mean(scol_hsam)
+
+#scolarità controlli:
+scol_cntrl <- c(23, 21, 18, 18, 18, 18, 18, 18, 18, 23, 18, 18, 16, 16)
+mean(scol_cntrl)
+
+
+
+########test:
+# Creare un dataframe con tutti i dati
+df_demo <- data.frame(
+  group = c(rep("HSAM", 14), rep("Control", 14)),
+  age = c(ages_hsam, ages_cntrl),
+  education = c(scol_hsam, scol_cntrl)
+)
+
+# WELCH TEST PER ETÀ
+age_test <- t.test(age ~ group, data = df_demo, var.equal = FALSE)
+print(age_test)
+
+# WELCH TEST PER SCOLARITÀ
+edu_test <- t.test(education ~ group, data = df_demo, var.equal = FALSE)
+print(edu_test)
+
+# CREARE TABELLA RIASSUNTIVA
+library(dplyr)
+library(flextable)
+library(officer)
+
+# Preparare i dati per la tabella
+table_data <- data.frame(
+  Variable = c("Age (years)", "Education (years)"),
+  HSAM = c(
+    sprintf("%.1f ± %.1f", mean(ages_hsam), sd(ages_hsam)),
+    sprintf("%.1f ± %.1f", mean(scol_hsam), sd(scol_hsam))
+    
+  ),
+  Controls = c(
+    sprintf("%.1f ± %.1f", mean(ages_cntrl), sd(ages_cntrl)),
+    sprintf("%.1f ± %.1f", mean(scol_cntrl), sd(scol_cntrl))
+  ),
+  t = c(
+    sprintf("%.2f", age_test$statistic),
+    sprintf("%.2f", edu_test$statistic)
+    
+  ),
+  df = c(
+    sprintf("%.1f", age_test$parameter),
+    sprintf("%.1f", edu_test$parameter)
+    
+  ),
+  CI_95 = c(
+    sprintf("[%.2f, %.2f]", age_test$conf.int[1], age_test$conf.int[2]),
+    sprintf("[%.2f, %.2f]", edu_test$conf.int[1], edu_test$conf.int[2])
+  ),
+  p = c(
+    sprintf("%.3f", age_test$p.value),
+    sprintf("%.3f", edu_test$p.value)
+  )
+)
+
+# Creare la tabella formattata con bordi verticali
+ft <- flextable(table_data) %>%
+  set_header_labels(
+    Variable = "Variable",
+    HSAM = "HSAM (n=14)",
+    Controls = "Controls (n=14)",
+    t = "t",
+    df = "df",
+    CI_95 = "95% CI",  # Nome standard in letteratura
+    p = "p"
+  ) %>%
+  theme_box() %>%  # Questo aggiunge tutti i bordi, inclusi quelli verticali
+  autofit() %>%
+  align(align = "center", part = "all") %>%
+  align(j = 1, align = "left", part = "body") %>%
+  bold(part = "header") %>%
+  # Personalizzare i bordi se necessario
+  border_inner_v(border = fp_border(color = "black", width = 0.5)) %>%
+  border_inner_h(border = fp_border(color = "black", width = 0.5)) %>%
+  border_outer(border = fp_border(color = "black", width = 1))
+
+# Visualizzare la tabella
+ft
+
+# Salvare in Word
+doc <- read_docx() %>%
+  body_add_par("Table 1. Demographic characteristics of participants", style = "heading 1") %>%
+  body_add_flextable(ft)
+
+# Salvare il documento
+print(doc, target = "demographic_table.docx")
+cat("\nTabella salvata come 'demographic_table.docx'\n")
+

@@ -1,0 +1,865 @@
+rm(list = ls())
+
+df_m <- read.csv("C:/Users/39348/Desktop/analisi/matching_task_unificato.csv", stringsAsFactors = FALSE)
+
+aggregate(rt ~ id_subj, data = df_m, FUN = length) 
+table(df_m$id_subj)
+
+#per articolo
+tot_NA<-sum(is.na(df_m$rt))
+tot_NA
+n_tot_trial=28*200
+
+#%Na
+(tot_NA/n_tot_trial)*100
+
+#contiamo n° trial in cui acc=0 senza contare quelli troppo lento. quindi le risposte sbagliate
+nrow(df_m[df_m$acc==0 & !is.na(df_m$rt),] )
+
+(548/n_tot_trial)*100
+nrow(df_m)
+
+#escludo non matching e trial Na+trial sbagliati
+df<-df_m[df_m$acc==1 & (df_m$identity=="matching SCONOSCIUTO" | df_m$identity=="matching TU"),]
+
+
+nrow(df)
+
+
+#come check:
+# table(df$acc)
+# table(df$identity)
+# table(df$identity, df$acc)  # tabella incrociata
+# any(df$acc == 0)   # TRUE se c'è almeno un acc = 0
+# all(df$acc == 1)     # TRUE se sono tutti 1
+# which(df_m$acc == 0)  # quali righe hanno acc = 0
+
+## grafico
+library(ggplot2)
+
+df$identity_label <- ifelse(df$identity == "matching TU", "TU", "SCONOSCIUTO")
+
+
+soggetti <- unique(df$id_subj)
+condizioni <- unique(df$identity_label)
+
+sub<-data.frame(
+  id_subj = character(),
+  identity_label = character(),
+  mean_rt = numeric(),
+  sd_rt = numeric(),
+  stringsAsFactors = FALSE
+)
+
+pulizia <- function(df){
+  df_cleaned <- data.frame() 
+  sub <- data.frame()
+  soggetti <- unique(df$id_subj)
+  condizioni <- unique(df$identity_label)
+  
+  for (s in soggetti) {
+    for (c in condizioni) {
+      sottoinsieme <- df[df$id_subj == s & df$identity_label == c, ]
+      
+      if (nrow(sottoinsieme) == 0) next
+      
+      media_rt <- mean(sottoinsieme$rt, na.rm = TRUE)
+      sd_rt <- sd(sottoinsieme$rt, na.rm = TRUE)
+      
+      lower <- media_rt - 3 * sd_rt
+      upper <- media_rt + 3 * sd_rt
+      
+      sottoinsieme_pulito <- sottoinsieme[sottoinsieme$rt >= lower & sottoinsieme$rt <= upper, ]
+      n_rimossi <- nrow(sottoinsieme) - nrow(sottoinsieme_pulito)
+      
+      if (n_rimossi > 0) {
+        cat(" Rimossi", n_rimossi, "outlier per il soggetto", s, "nella condizione", c, "\n")
+      } else {
+        cat("Nessun outlier per", s, "-", c, "\n")
+      }
+      
+      df_cleaned <- rbind(df_cleaned, sottoinsieme_pulito)
+      
+      sub <<- rbind(sub, data.frame(
+        id_subj = s,
+        identity_label = c,
+        mean_rt = media_rt,
+        sd_rt = sd_rt,
+        stringsAsFactors = FALSE
+      ))
+    }
+  }
+  
+  return(df_cleaned)
+}
+
+
+
+df_pulito <- pulizia(df)
+#trial elimianti con questo metodo
+(16/n_tot_trial)*100
+
+
+ggplot(df_pulito, aes(x = rt, fill = identity_label, color = identity_label)) +
+  geom_density(alpha = 0.4) +
+  scale_fill_manual(values = c("TU" = "cyan", "SCONOSCIUTO" = "salmon")) +
+  scale_color_manual(values = c("TU" = "cyan4", "SCONOSCIUTO" = "red3")) +
+  labs(
+    x = "RT",
+    y = "Densità",
+    fill = NULL,
+    color = NULL,
+    title = "RT Matching TU vs SCONOSCIUTO"
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    legend.position = "right"
+  )
+
+
+
+df_pulito$identity_label <- factor(df_pulito$identity_label, levels = c("SCONOSCIUTO", "TU"))
+df_pulito$group <- factor(df_pulito$group, levels = c("CTRL", "HSAM"))
+
+
+
+media <- tapply(df_pulito$rt, df_pulito$identity_label, mean)
+dev_std <- tapply(df_pulito$rt, df_pulito$identity_label, sd)
+
+media <- round(media, 3)
+dev_std <- round(dev_std, 3)
+ 
+
+
+df_hsam<-subset(df_pulito,df_pulito$group=="HSAM",select=c(rt,id_subj,group,acc,identity_label))
+media_hsam<-tapply(df_hsam$rt,df_hsam$identity_label,mean)
+sd_hsam<-tapply(df_hsam$rt,df_hsam$identity_label,sd)
+
+df_cntrl<-subset(df_pulito,df_pulito$group=="CTRL",select=c(rt,id_subj,group,acc,identity_label))
+media_cntrl<-tapply(df_cntrl$rt,df_cntrl$identity_label,mean)
+sd_cntrl<-tapply(df_cntrl$rt,df_cntrl$identity_label,sd)
+
+
+df_tu <- df_pulito[df_pulito$identity_label == "TU", ]
+
+
+ggplot(df_tu, aes(x = rt, fill = group, color = group)) +
+  geom_density(alpha = 0.4) +
+  scale_fill_manual(values = c("HSAM" = "steelblue", "CTRL" = "darkgrey")) +
+  scale_color_manual(values = c("HSAM" = "steelblue4", "CTRL" = "darkgrey")) +
+  labs(
+    x = "RT",
+    y = "Densità",
+    fill = NULL,
+    color = NULL,
+    title = "RT Matching-TU: gruppo HSAM vs CNTRL"
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(legend.position = "right")
+
+
+
+#################
+
+library(brms)
+
+formula_brm <- bf(
+  rt ~ identity_label * group + (1 + identity_label | id_subj),
+  family = Gamma(link = "log")
+)
+
+priori <- c(
+  set_prior("student_t(3, 0, 1)", class = "Intercept"),
+  set_prior("student_t(3, 0, 0.08)", class = "b", coef = "identity_labelTU"),
+  set_prior("student_t(3, 0, 0.08)", class = "b", coef = "groupHSAM"),
+  set_prior("student_t(3, 0, 0.08)", class = "b", coef = "identity_labelTU:groupHSAM"),
+  set_prior("student_t(3, 0, 1)", class = "sd"),  # per tutti gli effetti casuali
+  set_prior("gamma(17,17)", class = "shape")      # basata su pilot
+)
+
+library(brms)
+fit_no_outlier<- brm(
+  formula = formula_brm,
+  data = df_pulito,
+  prior = priori,
+  chains = 4,
+  cores = parallel::detectCores(),
+  iter = 4000,
+  warmup = 1000,
+  seed = 1,
+  control = list(adapt_delta = 0.99)
+  
+)
+
+saveRDS(fit_no_outlier,"fit_no_outlier1.rds")
+fit_no_outlier<-readRDS("fit_no_outlier1.rds")
+
+
+
+pp_check(fit_no_outlier,ndraws = 100)
+
+
+summary(fit_no_outlier, prob = 0.90)  
+
+######################################### analisi prof
+library( performance )
+performance( fit_no_outlier, metrics = "R2" )
+
+
+
+
+library(dplyr)
+library(ggplot2)
+library(brms)
+library(dplyr)
+
+
+fitted_values <- fitted(fit_no_outlier, summary = TRUE)
+df_pulito$fitted <- fitted_values[, "Estimate"]
+
+
+df_plot <- df_pulito %>%
+  group_by(id_subj, identity_label, group) %>%
+  summarise(mean_fitted = mean(fitted), .groups = "drop")
+
+
+library(ggplot2)
+
+ggplot(df_plot, aes(x = identity_label, y = mean_fitted, group = id_subj, color = id_subj)) +
+  geom_line(size = 1) +
+  geom_point(size = 2) +
+  facet_wrap(~ group) +
+  labs(
+    title = "Valori attesi nelle due condizioni per ciascun soggetto",
+    x = "Identity",
+    y = "Predicted Reaction Time"
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(legend.position = "none")
+
+prior_null <- c(
+  set_prior("student_t(3, 0, 1)", class = "Intercept"),
+  set_prior("student_t(3, 0, 1)", class = "sd"),
+  set_prior("gamma(17,17)", class = "shape")
+)
+
+
+
+
+fit_null1 <- brm(
+  formula = rt ~ (1 + identity_label | id_subj),
+  data = df_pulito,
+  family = Gamma(link = "log"),
+  prior = subset(priori, class == "Intercept" | class == "sd" | class == "shape" ),
+  iter = 4000,
+  warmup = 1000,
+  chains = 4,
+  cores = parallel::detectCores(),
+  seed = 1,
+  control = list(adapt_delta = 0.99)
+)
+summary(fit_null1)
+saveRDS(fit_null1,"fit_null1.rds")
+fit_null1<-readRDS("fit_null1.rds")
+
+prior_add<-c(
+  set_prior("student_t(3, 0, 1)", class = "Intercept"),
+  set_prior("student_t(3, 0, 1)", class = "sd"),
+  set_prior("gamma(17,17)", class = "shape"),
+  set_prior("student_t(3, 0, 0.08)", class = "b", coef = "identity_labelTU"),
+  set_prior("student_t(3, 0, 0.08)", class = "b", coef = "groupHSAM")
+)
+
+fit_add1 <- brm(
+  formula = rt ~ identity_label + group + (1 + identity_label | id_subj),
+  data = df_pulito,
+  family = Gamma(link = "log"),
+  prior = subset( priori, coef != "identity_labelTU:groupHSAM"),
+  iter = 4000,
+  warmup = 1000,
+  chains = 4,
+  cores = parallel::detectCores(),
+  seed = 1,
+  control = list(adapt_delta = 0.99)
+)
+
+saveRDS(fit_add1,"fit_add1.rds")
+fit_add1<-readRDS("fit_add1.rds")
+
+
+looList <- list(
+  null = loo(fit_null1),
+  add  = loo(fit_add1),
+  int  = loo(fit_no_outlier)
+)
+
+do.call(rbind, lapply( looList, function(x){
+  x$estimates[3,]
+} ))
+
+model_weights <- loo_model_weights( looList, method = "pseudobma", BB = FALSE )
+model_weights
+
+
+saveRDS(looList, "looList.rds")
+saveRDS(model_weights, "model_weights.rds")
+
+model_weights<-readRDS("model_weights.rds")
+
+
+
+
+
+
+
+
+########## analisi post b3
+
+
+post_b3<-plot(fit_no_outlier, pars = "identity_labelTU:groupHSAM")
+
+
+posteriori <- as.data.frame(fit_no_outlier)
+
+b3 <- posteriori$`b_identity_labelTU:groupHSAM`
+
+
+area_b3_positive <- mean(b3 > 0)
+
+
+cat("Area (probabilità) sotto la curva per β₃ > 0:", round(area_b3_positive, 3), "\n")
+
+area_target<-mean(b3 > -0.14 & b3 < -0.07)
+
+
+
+area_b3_NI<-mean(b3 > -0.013 & b3 < 0.013)
+area_b3_NI
+
+
+
+
+df_b3 <- data.frame(b3 = b3)
+dens <- density(b3)
+
+library(ggplot2)
+library(dplyr)
+
+
+dens <- density(b3)
+df_dens <- data.frame(x = dens$x, y = dens$y)
+
+
+df_target <- df_dens %>% filter(x > -0.14 & x < -0.07)
+df_null <- df_dens %>% filter(x > -0.013 & x < 0.013)
+
+
+ggplot(df_dens, aes(x = x, y = y)) +
+  geom_area(data = df_target, aes(x = x, y = y), fill = "lightgreen", alpha = 0.8) +
+  geom_area(data = df_null, aes(x = x, y = y), fill = "red", alpha = 0.6) +
+  geom_line(color = "black", size = 0.6) +
+  
+  
+  annotate("label", x = -0.18, y = max(df_dens$y) + 0.4,
+           label = paste0("P(-0.14 < β₃ < -0.07) = ", round(area_target, 3)),
+           fill = "lightgreen", color = "black", size = 4, label.size = NA) +
+  
+  annotate("label", x = 0.045, y = max(df_dens$y) + 0.4,
+           label = paste0("P(-0.013 < β₃ < 0.013) = ", round(area_b3_NI, 3)),
+           fill = "red", color = "white", size = 4, label.size = NA) +
+  
+  labs(title = expression("Posterior di " * beta[3] * " (interazione I × G)"),
+       x = expression(beta[3]),
+       y = "Densità") +
+  theme_minimal(base_size = 14) +
+  coord_cartesian(ylim = c(0, max(df_dens$y) + 1.5))
+
+
+#frequentista:
+
+#y=b0+b1I+b2G+b3IG
+
+library(glmmTMB)
+
+fit_gamma_no_outlier <- glmmTMB(
+  rt ~ identity_label * group + (1 + identity_label | id_subj),
+  data = df_pulito,
+  family = Gamma(link = "log")
+)
+
+summary(fit_gamma_no_outlier)
+#togliere match_id
+
+ 
+saveRDS(fit_no_outlier, file = "fit_bayes_no_outlier.rds")
+saveRDS(fit_gamma_no_outlier, file = "fit_glmmTMB_no_outlier.rds")
+saveRDS(df_pulito, file = "dati_puliti_no_outlier.rds")
+
+# per ricaricarli:
+# df_pulito <- readRDS("dati_puliti.rds")
+# fit <- readRDS("fit_bayes.rds")
+# fit_gamma <- readRDS("fit_glmmTMB.rds")
+
+fit_gamma <- readRDS("fit_glmmTMB_no_outlier.rds")
+summary( fit_gamma)
+
+fit_bayes_no_outlier <- readRDS("fit_bayes_no_outlier.rds")
+summary(fit_bayes_no_outlier, prob=.9)
+
+#proviamo a vedere se cambia qualcosa non escludendo RT ma non credo
+
+fit_si_outlier<- brm(
+  formula = formula_brm,
+  data = df,
+  prior = priori,
+  chains = 4,
+  cores = parallel::detectCores(),
+  iter = 4000,
+  warmup = 1000,
+  seed = 1,
+  control = list(adapt_delta = 0.99)
+  
+)
+
+summary(fit_si_outlier,  prob = 0.90)
+saveRDS(fit_si_outlier, file = "fit_bayes_si_outlier.rds")
+
+# Estrazione posteriori
+posteriori_so <- as.data.frame(fit_si_outlier)
+b3_so <- posteriori_so$`b_identity_labelTU:groupHSAM`
+
+# Calcolo probabilità
+area_b3_positive_so <- mean(b3_so > 0)
+area_target_so <- mean(b3_so > -0.14 & b3_so < -0.07)
+
+# Output testuale
+cat("Area (P(β₃ > 0)):", round(area_b3_positive_so, 3), "\n")
+cat("Area (P(-0.14 < β₃ < -0.07)):", round(area_target_so, 3), "\n")
+
+# Costruzione densità
+df_b3_so <- data.frame(b3 = b3_so)
+dens_so <- density(b3_so)
+
+# Grafico con ggplot
+post_b3_so <- ggplot(df_b3_so, aes(x = b3)) +
+  # Curva principale
+  geom_density(fill = "lightblue", color = "black", alpha = 0.3) +
+  
+  # Area target [-0.14, -0.07]
+  stat_function(fun = function(x) {
+    d <- density(b3_so)
+    approx(d$x, d$y, xout = x)$y * as.numeric(x > -0.14 & x < -0.07)
+  }, geom = "area", fill = "orange", alpha = 0.5) +
+  
+  # Area b3 > 0
+  stat_function(fun = function(x) {
+    d <- density(b3_so)
+    approx(d$x, d$y, xout = x)$y * as.numeric(x > 0)
+  }, geom = "area", fill = "red", alpha = 0.3) +
+  
+  # Annotazioni
+  annotate("text", x = -0.27, y = 0.8 * max(dens_so$y),
+           label = paste0("P(-0.14 < β3 < -0.07) = ", round(area_target_so, 3)),
+           color = "darkorange", hjust = 0) +
+  
+  annotate("text", x = 0.01, y = 0.6 * max(dens_so$y),
+           label = paste0("P(β3 > 0) = ", round(area_b3_positive_so, 3)),
+           color = "red", hjust = 0) +
+  
+  # Titoli e tema
+  labs(title = expression("Posterior di " * beta[3] * " (interazione TU × HSAM) — con outlier"),
+       x = expression(beta[3]),
+       y = "Densità") +
+  theme_minimal(base_size = 13)
+
+# Visualizza il grafico
+print(post_b3_so)
+
+
+
+
+############################### 
+# ANALISI DELL'INTERAZIONE MATCHING TASK
+# Con esclusione outlier 3SD participant-wise e condition-wise
+###############################
+
+# Assumendo che hai già caricato:
+# fit_no_outlier <- readRDS("fit_no_outlier1.rds")
+# df_pulito (dataset pulito)
+
+library(brms)
+library(ggplot2)
+library(dplyr)
+
+# 1. VISUALIZZAZIONE DELL'INTERAZIONE CON CONDITIONAL EFFECTS
+# Mostra i valori attesi dal modello con CI al 90%
+plot_interaction <- conditional_effects(fit_no_outlier, 
+                                        effects = "identity_label:group",
+                                        prob = 0.9)
+
+# Personalizza il plot
+p_interaction <- plot(plot_interaction, 
+                      plot = FALSE)[[1]] +
+  labs(x = "Identity", 
+       y = "Reaction Time (ms)",
+       color = "Group",
+       fill = "Group",
+       title = "Figura 5: Interazione Identity × Group (Matching Task)") +
+  scale_color_manual(values = c("CTRL" = "#0072B2", "HSAM" = "#D55E00")) +
+  scale_fill_manual(values = c("CTRL" = "#0072B2", "HSAM" = "#D55E00")) +
+  theme_minimal(base_size = 13)
+
+print(p_interaction)
+
+# 2. ESTRAZIONE DELLE PREDIZIONI POSTERIORI
+# Crea dataset per le 4 condizioni
+newData <- expand.grid(
+  identity_label = levels(df_pulito$identity_label),  # "SCONOSCIUTO", "TU"
+  group = levels(df_pulito$group)                     # "CTRL", "HSAM"
+)
+
+# Genera le predizioni posteriori (escludendo effetti random)
+PP <- posterior_predict(fit_no_outlier, 
+                        newdata = newData, 
+                        re.form = NA)  
+
+# Converti in dataframe con nomi colonne informativi (in millisecondi)
+PP_df <- as.data.frame(PP * 1000)  
+colnames(PP_df) <- paste(newData$identity_label, newData$group, sep = "_")
+
+# Riordina le colonne per chiarezza
+PP_df <- PP_df[, c("SCONOSCIUTO_CTRL", "SCONOSCIUTO_HSAM", "TU_CTRL", "TU_HSAM")]
+
+# Stampa statistiche descrittive per ogni condizione
+cat("\n=== STATISTICHE DESCRITTIVE PER CONDIZIONE (ms) ===\n")
+for(col in colnames(PP_df)[1:4]) {
+  cat(col, ":\n")
+  cat("  Media:", round(mean(PP_df[[col]]), 1), "ms\n")
+  cat("  SD:", round(sd(PP_df[[col]]), 1), "ms\n")
+  cat("  90% CI: [", round(quantile(PP_df[[col]], 0.05), 1), ", ",
+      round(quantile(PP_df[[col]], 0.95), 1), "]\n\n")
+}
+
+# 3. CALCOLO DELLE DIFFERENZE TRA GRUPPI (CTRL - HSAM)
+# Positivo = CTRL più lento, Negativo = HSAM più lento
+
+# Differenza nella condizione SCONOSCIUTO
+PP_df$delta_SCONOSCIUTO <- PP_df$SCONOSCIUTO_CTRL - PP_df$SCONOSCIUTO_HSAM
+
+# Differenza nella condizione TU  
+PP_df$delta_TU <- PP_df$TU_CTRL - PP_df$TU_HSAM
+
+# 4. CALCOLO DELLE PROBABILITÀ
+# Probabilità che HSAM sia più veloce di CTRL (delta > 0)
+prob_HSAM_faster_SCONOSCIUTO <- mean(PP_df$delta_SCONOSCIUTO > 0)
+prob_HSAM_faster_TU <- mean(PP_df$delta_TU > 0)
+
+# Differenza in punti percentuali
+diff_percentage_points <- prob_HSAM_faster_TU - prob_HSAM_faster_SCONOSCIUTO
+
+cat("\n=== RISULTATI ANALISI INTERAZIONE ===\n")
+cat("Probabilità che HSAM < CTRL nella condizione SCONOSCIUTO:", 
+    round(prob_HSAM_faster_SCONOSCIUTO, 3), "\n")
+cat("Probabilità che HSAM < CTRL nella condizione TU:", 
+    round(prob_HSAM_faster_TU, 3), "\n")
+cat("Differenza in punti percentuali:", 
+    round(diff_percentage_points * 100, 1), "punti percentuali\n")
+cat("Differenza RT medio TU (CTRL-HSAM):", 
+    round(mean(PP_df$delta_TU), 1), "ms\n")
+cat("Differenza RT medio SCONOSCIUTO (CTRL-HSAM):", 
+    round(mean(PP_df$delta_SCONOSCIUTO), 1), "ms\n")
+
+# 5. VISUALIZZAZIONE DELLE DISTRIBUZIONI POSTERIORI DELLE DIFFERENZE
+
+# Prepara i dati per il plot
+dens_SCONOSCIUTO <- density(PP_df$delta_SCONOSCIUTO)
+df_dens_SCONOSCIUTO <- data.frame(
+  rt = dens_SCONOSCIUTO$x,
+  d = dens_SCONOSCIUTO$y,
+  identity = "SCONOSCIUTO"
+)
+df_dens_SCONOSCIUTO$area <- ifelse(df_dens_SCONOSCIUTO$rt > 0, 
+                                   df_dens_SCONOSCIUTO$d, 0)
+
+dens_TU <- density(PP_df$delta_TU)
+df_dens_TU <- data.frame(
+  rt = dens_TU$x,
+  d = dens_TU$y,
+  identity = "TU"
+)
+df_dens_TU$area <- ifelse(df_dens_TU$rt > 0, df_dens_TU$d, 0)
+
+# Combina per facet plot
+df_dens_combined <- rbind(df_dens_SCONOSCIUTO, df_dens_TU)
+df_dens_combined$identity <- factor(df_dens_combined$identity, 
+                                    levels = c("SCONOSCIUTO", "TU"))
+
+# Plot delle distribuzioni (Figura 6)
+p_distributions <- ggplot(df_dens_combined, aes(x = rt, y = d)) +
+  geom_line(size = 1, color = "black") +
+  geom_area(aes(y = area), fill = "red", alpha = 0.5) +
+  geom_vline(xintercept = 0, linetype = "dashed", alpha = 0.5) +
+  facet_wrap(~ identity, ncol = 2) +
+  labs(x = "Reaction Time difference (CTRL - HSAM) in ms",
+       y = "Density",
+       title = "Figura 6: Posterior distributions of RT differences between groups") +
+  theme_minimal(base_size = 12) +
+  # Aggiungi le probabilità come annotazioni
+  geom_text(data = data.frame(identity = factor("SCONOSCIUTO", 
+                                                levels = c("SCONOSCIUTO", "TU")),
+                              x = 200, y = 0.0015),
+            aes(x = x, y = y),
+            label = paste0("P(HSAM < CTRL) = ", round(prob_HSAM_faster_SCONOSCIUTO, 3)),
+            size = 4, hjust = 0) +
+  geom_text(data = data.frame(identity = factor("TU", 
+                                                levels = c("SCONOSCIUTO", "TU")),
+                              x = 200, y = 0.0015),
+            aes(x = x, y = y),
+            label = paste0("P(HSAM < CTRL) = ", round(prob_HSAM_faster_TU, 3)),
+            size = 4, hjust = 0)
+
+print(p_distributions)
+
+# 6. STATISTICHE DESCRITTIVE DELLE DIFFERENZE
+cat("\n=== STATISTICHE DESCRITTIVE DELLE DIFFERENZE (ms) ===\n")
+cat("CONDIZIONE SCONOSCIUTO (CTRL - HSAM):\n")
+cat("  Media:", round(mean(PP_df$delta_SCONOSCIUTO), 1), "ms\n")
+cat("  Mediana:", round(median(PP_df$delta_SCONOSCIUTO), 1), "ms\n")
+cat("  SD:", round(sd(PP_df$delta_SCONOSCIUTO), 1), "ms\n")
+cat("  90% CI: [", round(quantile(PP_df$delta_SCONOSCIUTO, 0.05), 1), ", ",
+    round(quantile(PP_df$delta_SCONOSCIUTO, 0.95), 1), "]\n\n")
+
+cat("CONDIZIONE TU (CTRL - HSAM):\n")
+cat("  Media:", round(mean(PP_df$delta_TU), 1), "ms\n")
+cat("  Mediana:", round(median(PP_df$delta_TU), 1), "ms\n")
+cat("  SD:", round(sd(PP_df$delta_TU), 1), "ms\n")
+cat("  90% CI: [", round(quantile(PP_df$delta_TU, 0.05), 1), ", ",
+    round(quantile(PP_df$delta_TU, 0.95), 1), "]\n")
+
+# 7. EFFETTO INTERAZIONE (Difference-in-Differences)
+PP_df$interaction_effect <- PP_df$delta_TU - PP_df$delta_SCONOSCIUTO
+
+cat("\n=== EFFETTO INTERAZIONE (Difference-in-Differences) ===\n")
+cat("Media dell'effetto interazione:", round(mean(PP_df$interaction_effect), 1), "ms\n")
+cat("Mediana:", round(median(PP_df$interaction_effect), 1), "ms\n")
+cat("SD:", round(sd(PP_df$interaction_effect), 1), "ms\n")
+cat("90% CI: [", round(quantile(PP_df$interaction_effect, 0.05), 1), ", ",
+    round(quantile(PP_df$interaction_effect, 0.95), 1), "]\n")
+cat("P(Effetto interazione < 0):", round(mean(PP_df$interaction_effect < 0), 3), "\n")
+
+# 8. CONFRONTO CON I PARAMETRI DEL MODELLO
+# Estrai il parametro b3 (interazione) dal modello
+posteriori <- as.data.frame(fit_no_outlier)
+b3 <- posteriori$`b_identity_labelTU:groupHSAM`
+
+cat("\n=== PARAMETRO β3 DEL MODELLO (scala log) ===\n")
+cat("Media:", round(mean(b3), 4), "\n")
+cat("90% CI: [", round(quantile(b3, 0.05), 4), ", ",
+    round(quantile(b3, 0.95), 4), "]\n")
+cat("P(β3 < 0):", round(mean(b3 < 0), 3), "\n")
+cat("P(β3 nell'intervallo target [-0.14, -0.07]):", 
+    round(mean(b3 > -0.14 & b3 < -0.07), 3), "\n")
+cat("P(β3 nell'intervallo nullo [-0.013, 0.013]):", 
+    round(mean(b3 > -0.013 & b3 < 0.013), 3), "\n")
+
+# 9. PLOT FINALE STILE PUBBLICAZIONE
+# Crea dataset per il plot con medie e CI
+summary_data <- newData
+summary_data$mean_rt <- apply(PP, 2, mean) * 1000
+summary_data$lower_ci <- apply(PP, 2, quantile, probs = 0.05) * 1000
+summary_data$upper_ci <- apply(PP, 2, quantile, probs = 0.95) * 1000
+summary_data$median_rt <- apply(PP, 2, median) * 1000
+
+p_final <- ggplot(summary_data, aes(x = identity_label, y = mean_rt, 
+                                    color = group, group = group)) +
+  geom_point(size = 4) +
+  geom_line(size = 1.2) +
+  geom_errorbar(aes(ymin = lower_ci, ymax = upper_ci), 
+                width = 0.1, size = 0.8) +
+  scale_color_manual(values = c("CTRL" = "#0072B2", "HSAM" = "#D55E00"),
+                     labels = c("Control", "HSAM")) +
+  scale_y_continuous(breaks = seq(600, 1000, 50)) +
+  labs(x = "Identity Condition",
+       y = "Reaction Time (ms)",
+       color = "Group",
+       title = "Matching Task: Group × Identity Interaction",
+       subtitle = "Error bars represent 90% Credible Intervals") +
+  theme_classic(base_size = 14) +
+  theme(legend.position = c(0.15, 0.85),
+        legend.background = element_rect(fill = "white", color = "black", size = 0.5),
+        plot.title = element_text(face = "bold"),
+        axis.title = element_text(face = "bold"))
+
+print(p_final)
+
+# 10. VERIFICA CALCOLO PERCENTUALI
+cat("\n=== VERIFICA CALCOLO PERCENTUALI ===\n")
+cat("Per chiarezza sul calcolo:\n")
+cat("- P(HSAM < CTRL | SCONOSCIUTO) =", round(prob_HSAM_faster_SCONOSCIUTO, 3), 
+    "=", round(prob_HSAM_faster_SCONOSCIUTO * 100, 1), "%\n")
+cat("- P(HSAM < CTRL | TU) =", round(prob_HSAM_faster_TU, 3),
+    "=", round(prob_HSAM_faster_TU * 100, 1), "%\n")
+cat("- Differenza =", round(prob_HSAM_faster_TU, 3), "-", 
+    round(prob_HSAM_faster_SCONOSCIUTO, 3), "=",
+    round(diff_percentage_points, 3), "\n")
+cat("- In punti percentuali:", round(diff_percentage_points * 100, 1), 
+    "punti percentuali\n")
+
+# 11. SALVA I RISULTATI
+results_matching_interaction <- list(
+  prob_HSAM_faster_SCONOSCIUTO = prob_HSAM_faster_SCONOSCIUTO,
+  prob_HSAM_faster_TU = prob_HSAM_faster_TU,
+  diff_percentage_points = diff_percentage_points,
+  mean_diff_SCONOSCIUTO = mean(PP_df$delta_SCONOSCIUTO),
+  mean_diff_TU = mean(PP_df$delta_TU),
+  interaction_effect_mean = mean(PP_df$interaction_effect),
+  b3_parameter = mean(b3),
+  posterior_predictions = PP_df
+)
+
+saveRDS(results_matching_interaction, "results_matching_interaction.rds")
+
+cat("\n=== ANALISI COMPLETATA ===\n")
+cat("I risultati sono stati salvati in 'results_matching_interaction.rds'\n")
+cat("\nNOTA: La differenza in punti percentuali rappresenta l'incremento della\n")
+cat("probabilità che HSAM sia più veloce di CTRL quando si passa dalla\n") 
+cat("condizione SCONOSCIUTO alla condizione TU.\n")
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+##################### ACCURATEZZA:
+
+# Dati originali
+df_m <- read.csv("C:/Users/39348/Desktop/analisi/matching_task_unificato.csv", stringsAsFactors = FALSE)
+
+# Tieni solo trial "matching TU" o "matching SCONOSCIUTO"
+df_accuracy <- df_m[df_m$identity %in% c("matching TU", "matching SCONOSCIUTO"), ]
+
+# Escludi trial con RT mancanti (missed responses)
+df_accuracy <- df_accuracy[!is.na(df_accuracy$rt), ]
+
+# Etichette per identity
+df_accuracy$identity_label <- ifelse(df_accuracy$identity == "matching TU", "TU", "SCONOSCIUTO")
+
+# Rendi fattori
+df_accuracy$identity_label <- factor(df_accuracy$identity_label, levels = c("SCONOSCIUTO", "TU"))
+df_accuracy$group <- factor(df_accuracy$group, levels = c("CTRL", "HSAM"))
+
+# Check: hai sia 0 che 1?
+table(df_accuracy$acc)
+
+
+priori_acc <- c(
+  set_prior("student_t(3, 1.4, 1.0)", class = "Intercept"),                    # baseline accuracy 80%
+  set_prior("student_t(3, 0.8, 0.5)", class = "b", coef = "identity_labelTU"), # TU aiuta nei CNTRL
+  set_prior("student_t(3, 0.0, 0.5)", class = "b", coef = "groupHSAM"),        # nessuna differenza su SCONOSCIUTO
+  set_prior("student_t(3, 0.7, 0.5)", class = "b", coef = "identity_labelTU:groupHSAM"), # interazione: HSAM un po' meglio
+  set_prior("student_t(3, 0, 1)", class = "sd")                                # variazione tra soggetti
+)
+
+library(brms)
+
+fit_acc_matching <- brm(
+  formula = acc ~ identity_label * group + (1 + identity_label | id_subj),
+  data = df_accuracy,
+  family = bernoulli(link = "logit"),
+  prior = priori_acc,
+  chains = 4,
+  iter = 4000,
+  warmup = 1000,
+  cores = parallel::detectCores(),
+  control = list(adapt_delta = 0.99),
+  seed = 123
+)
+saveRDS(fit_acc_matching,file="fit_acc_matching")
+fit_acc_matching<-readRDS("fit_acc_matching")
+
+summary(fit_acc_matching,prob=.9)
+plot(fit_acc_matching)        # trace plot
+pp_check(fit_acc_matching, ndraws = 1000)
+
+post <- posterior_samples(fit_acc_matching)
+mean(post$b_identity_labelTU > 0)   # P(β > 0)
+
+
+library( performance )
+performance( fit_acc_matching, metrics = "R2" )
+#0.161 0.046
+
+############ plot:
+# library(ggplot2)
+# 
+# newdat <- expand.grid(
+#   identity_label = c("SCONOSCIUTO", "TU"),
+#   group = c("CTRL", "HSAM"),
+#   id_subj = NA
+# )
+# 
+# fitted_vals <- fitted(fit_acc_matching, newdata = newdat, re_formula = NA, summary = TRUE)
+# newdat$pred <- fitted_vals[, "Estimate"]
+# newdat$lower <- fitted_vals[, "Q5"]
+# newdat$upper <- fitted_vals[, "Q95"]
+# 
+# ggplot(newdat, aes(x = identity_label, y = pred, fill = group)) +
+#   geom_bar(stat = "identity", position = position_dodge()) +
+#   geom_errorbar(aes(ymin = lower, ymax = upper), width = .1, position = position_dodge(.9)) +
+#   labs(y = "Predicted Accuracy", x = "Identity Label", title = "Accuracy by Condition") +
+#   theme_minimal()
+
+############### missed
+
+df_m$missed <- ifelse(is.na(df_m$rt), 1, 0)
+
+# Tieni solo matching TU / SCONOSCIUTO
+df_miss <- df_m[df_m$identity %in% c("matching TU", "matching SCONOSCIUTO"), ]
+
+# Etichette per identity
+df_miss$identity_label <- ifelse(df_miss$identity == "matching TU", "TU", "SCONOSCIUTO")
+df_miss$identity_label <- factor(df_miss$identity_label, levels = c("SCONOSCIUTO", "TU"))
+df_miss$group <- factor(df_miss$group, levels = c("CTRL", "HSAM"))
+
+# Stesse prior (ma puoi anche usare default)
+priori_miss <- c(
+  set_prior("student_t(3, -1.4, 1.0)", class = "Intercept"),                   # baseline 20% missed
+  set_prior("student_t(3, 0.5, 0.5)", class = "b", coef = "identity_labelTU"), # ipotesi: meno missed su TU
+  set_prior("student_t(3, 0, 0.5)", class = "b", coef = "groupHSAM"),          # nessuna differenza a SC
+  set_prior("student_t(3, -0.5, 0.5)", class = "b", coef = "identity_labelTU:groupHSAM") # interazione: HSAM meno missed
+)
+
+  fit_missed <- brm(
+    formula = missed ~ identity_label * group + (1 + identity_label | id_subj),
+    data = df_miss,
+    family = bernoulli(link = "logit"),
+    chains = 4,
+    iter = 4000,
+    warmup = 1000,
+    cores = parallel::detectCores(),
+    control = list(adapt_delta = 0.99),
+    seed = 42
+)
+saveRDS(fit_missed,file="fit_missed")
+fit_missed<-readRDS("fit_missed")
+
+summary(fit_missed,prob=.9)
+pp_check(fit_missed, ndraws = 1000)
+
+
+# Accuracy and Missed Responses
+# In the matching task, we analysed response accuracy using a Bayesian logistic mixed-effects model including fixed effects of identity (TU vs. SCONOSCIUTO), group (CTRL vs. HSAM), and their interaction, with random intercepts and slopes for identity by participant. Trials with missing reaction times (missed responses) were excluded from this analysis (5.02% of all matching trials) and analysed separately.
+# 
+# The model revealed higher accuracy for self-related trials: participants were more accurate in the TU condition compared to SCONOSCIUTO (β = 1.81, 90% CI [1.23, 2.45]; P(β > 0) ≈ 1). The group effect was negligible (β = –0.17, 90% CI [–0.76, 0.38]), and the interaction indicated slightly higher self-prioritization in HSAMs (β = 0.66, 90% CI [0.06, 1.37]), although the effect was modest. Model performance was moderate (R² = .161; marginal R² = .046). Posterior predictive checks confirmed adequate fit.
+# 
+# Missed responses were analysed in a separate logistic model including the same structure. The overall probability of omission was low, with an estimated baseline of ~2% (log-odds Intercept = –3.89). Participants were significantly less likely to miss responses in the TU condition than in the SCONOSCIUTO condition (β = –0.99, 95% CI [–2.06, –0.05]), consistent across groups (interaction β = 0.14, 95% CI [–1.02, 1.19]). No strong evidence of group differences was observed (group effect β = 0.78, 95% CI [–0.48, 2.13]).
