@@ -571,7 +571,7 @@ con **intercetti e slope random** per ciascun partecipante.
 
 **Priors (debolmente informative, centrate su valori plausibili):**
 
--    **Intercept:** `student_t(3, 1.4, 1.0)` → corrisponde a una probabilità di base attesa attorno all’80% di accuratezza nei controlli nella condizione *SCONOSCIUTO*.
+-   **Intercept:** `student_t(3, 1.4, 1.0)` → corrisponde a una probabilità di base attesa attorno all’80% di accuratezza nei controlli nella condizione *SCONOSCIUTO*.
 
 -   **identity_labelTU:** `student_t(3, 0.8, 0.5)` → riflette l’aspettativa che la condizione *TU* migliori l’accuratezza rispetto a *SCONOSCIUTO*.
 
@@ -595,7 +595,7 @@ missed∼identity_label×group+(1+identity_label∣id_subj)
 
 **Priors:**
 
--    **Intercept:** `student_t(3, -1.4, 1.0)` → corrisponde a una probabilità di base attesa attorno al 20% di omissioni nei controlli, condizione *SCONOSCIUTO*.
+-   **Intercept:** `student_t(3, -1.4, 1.0)` → corrisponde a una probabilità di base attesa attorno al 20% di omissioni nei controlli, condizione *SCONOSCIUTO*.
 
 -   **identity_labelTU:** `student_t(3, 0.5, 0.5)` → ipotesi che i trial *TU* riducano la probabilità di omissioni rispetto a *SCONOSCIUTO* (coefficiente negativo atteso).
 
@@ -731,5 +731,247 @@ performance(fit_miss_go, metrics = "R2")
 
 -   **Interazione TU × HSAM (+0.04, 95% CI \[–0.85, 1.17\])**\
     La stima è praticamente nulla, con un intervallo molto ampio. Non c’è alcuna evidenza chiara che la differenza *TU vs SCONOSCIUTO* vari tra HSAM e controlli.
+
+## **Bin analysis**
+
+Per la Bin analysis procediamo nel seguente modo: 1. suddividiamo in quintili i RT di ogni soggetto nelle due condizioni; 2. calcoliamo i RT medi per ciascuno dei cinque intervalli ottenuti. Il modello includerà, oltre al predittore `Identity e Group`, anche il predittore `bin` (che indica l’intervallo di riferimento) e la loro interazione.
+
+In questo primo modello, `bin` è trattato come variabile categoriale con cinque livelli Q2, Q4, Q6, Q8, Q10. La formula del modello è la seguente:
+
+RT \~ rt \~ bin \* ordine \* group + (1 + ordine + bin\| id_subj)
+
+se fittiamo il modello otteniamo:
+
+```{r}
+# Calcola q0, q20, q40, q60, q80, q100 per ogni (soggetto, condizione)
+
+myq <- function(z) quantile(z, probs = c(0,.2,.4,.6,.8,1), na.rm = TRUE, type = 7)
+
+tmp <- aggregate(rt ~ id_subj + ordine + group,
+          data = df_go_pulito,
+          FUN = myq)
+
+#type=7 è il metodo predefinito di quantile() in R
+#probs: dice a quali percentili calcolare i quantili (0%, 20%, 40%, 60%, 80%, 100%).
+# Porta le soglie in colonne leggibili (in millisecondi)
+qmat <- tmp$rt
+colnames(qmat) <- c("q0","q20","q40","q60","q80","q100")
+
+# Tabella finale: soggetto, condizione, quantili in ms
+quintili <- cbind(tmp[c("id_subj","ordine")], round( qmat, 3))
+
+##### adesso mettiamo ogni rt nei bin giusti:
+# Assegna il bin (1..5) a ogni trial usando i cutpoint dei quintili (in ms)
+df_go_pulito$bin <- NA_integer_
+
+for (i in seq_len(nrow(df_go_pulito))) {
+  subj  <- df_go_pulito$id_subj[i]
+  cond  <- df_go_pulito$ordine[i]
+  rt_ms <- df_go_pulito$rt[i] 
+  
+  # prendo la riga dei cutpoint per quel soggetto × condizione
+  qrow <- quintili[quintili$id_subj == subj & quintili$ordine == cond, ]
+  
+  # se non trovo i cutpoint, o sono incompleti → lascio NA e passo oltre
+  if (nrow(qrow) == 0L || anyNA(qrow[1, c("q20","q40","q60","q80","q100")])) {
+    next
+  }
+  
+  q20 <- qrow$q20; q40 <- qrow$q40; q60 <- qrow$q60; q80 <- qrow$q80
+  # intervalli: [q0, q20] ; (q20, q40] ; (q40, q60] ; (q60, q80] ; (q80, q100]
+  if      (rt_ms <= q20)        df_go_pulito$bin[i] <- 1L
+  else if (rt_ms <= q40)        df_go_pulito$bin[i] <- 2L
+  else if (rt_ms <= q60)        df_go_pulito$bin[i] <- 3L
+  else if (rt_ms <= q80)        df_go_pulito$bin[i] <- 4L
+  else                          df_go_pulito$bin[i] <- 5L
+}
+
+
+
+df_go_pulito$numbin    <- as.integer(df_go_pulito$bin)
+df_go_pulito$numbin_c  <- df_go_pulito$numbin - 3 
+#ottieni valori: -2,-1,0,+1,+2:
+#l’intercetta ora è il valore atteso al bin centrale (3), condizione SCONOSCIUTO, gruppo CTRL;
+
+#il coefficiente di numbin_c è la pendenza per passo di bin intorno al centro;
+
+#le interazioni (es. numbin_c:ordineTU) dicono come cambia quella pendenza tra 
+#condizioni/gruppi;
+
+#spesso migliora convergenza e riduce la collinearità tra intercetta e slope 
+#(anche nei random).
+
+
+
+form_bin <- bf(rt ~ numbin_c * ordine * group +
+                 (1 + ordine + numbin_c | id_subj),
+               family = Gamma(link="log"))
+
+
+
+if (!file.exists("fit_bin_go")) {
+ fit_bin <- brm(form_bin, data=df_go_pulito,
+               chains=4, iter=4000, warmup=1000, seed=1,
+               control=list(adapt_delta=.99)
+)
+  saveRDS(fit_bin, "fit_bin_go")
+} else {
+  fit_bin <- readRDS("fit_bin_go")
+}
+
+
+```
+
+```{r,eval=TRUE}
+summary(fit_bin)
+pp_check(fit_bin, type="dens_overlay", ndraws=100)
+library(performance)
+performance(fit_bin, metrics = "R2")
+```
+
+### 1. `numbin_c = 0.11` (CI non contiene zero)
+
+-   **Interpretazione**: Per ogni aumento di bin, RT aumenta dell'11%
+
+-   **Significato**: Conferma che i bin catturano correttamente la struttura dei dati
+
+-   I bin più alti contengono effettivamente RT più lenti
+
+### 2. `numbin_c:ordineTU = -0.01`
+
+-   **Interpretazione**: La pendenza della relazione bin-RT non è più piatta per TU
+
+-   **Significato critico**: L'effetto del sé è NON **maggiore nei bin alti** (RT lenti)
+
+### 3. `numbin_c:ordineTU:groupHSAM ≈ 0.00`
+
+-   **Interpretazione**: Il pattern non differisce tra gruppi
+
+-   Sia HSAM che controlli mostrano lo stesso aumento dell'effetto del sé nei trial lenti
+
+```{r}
+# figura
+# Crea griglia di predizione per CNTRL
+# Crea griglia di predizione per CTRL
+# --- predizioni come già hai fatto ---
+new_data <- expand.grid(
+  numbin_c = -2:2,
+  ordine   = c("SCONOSCIUTO","TU"),
+  group    = "CTRL",
+  id_subj  = NA
+)
+
+pred <- fitted(fit_bin, newdata = new_data, re_formula = NA,
+               probs = c(.025,.975))
+
+plot_data <- cbind(new_data, pred)
+plot_data$bin_num   <- as.integer(factor(plot_data$numbin_c, levels = -2:2, labels = 1:5))
+plot_data$bin_label <- factor(plot_data$bin_num, labels = c("Q2","Q4","Q6","Q8","Q10"))
+
+sc <- subset(plot_data, ordine == "SCONOSCIUTO")
+tu <- subset(plot_data, ordine == "TU")
+
+off <- 0.08
+seg <- data.frame(
+  x    = sc$bin_num - off,  xend = tu$bin_num + off,
+  y    = sc$Estimate,       yend = tu$Estimate
+)
+
+cols <- c("SCONOSCIUTO"="black", "TU"="grey40")
+
+library(ggplot2)
+p <- ggplot() +
+  # tratteggio tra i due punti dello stesso bin
+  geom_segment(data = seg, aes(x = x, xend = xend, y = y, yend = yend),
+               linetype = "dashed", linewidth = 0.6, color = "grey40") +
+  # linee che uniscono i punti lungo i bin (come il prof)
+  geom_line(data = sc, aes(x = bin_num - off, y = Estimate, color = ordine),
+            linewidth = 0.7) +
+  geom_line(data = tu, aes(x = bin_num + off, y = Estimate, color = ordine),
+            linetype = "dashed", linewidth = 0.7) +
+  # error bar (prima, così restano sotto i punti)
+  geom_errorbar(data = sc, aes(x = bin_num - off, ymin = Q2.5, ymax = Q97.5, color = ordine),
+                width = 0, linewidth = 0.55, show.legend = FALSE) +
+  geom_errorbar(data = tu, aes(x = bin_num + off, ymin = Q2.5, ymax = Q97.5, color = ordine),
+                width = 0, linewidth = 0.55, show.legend = FALSE) +
+  # punti (per ultimi, così stanno sopra tutto)
+  geom_point(data = sc, aes(x = bin_num - off, y = Estimate, color = ordine),
+             shape = 16, size = 3.2) +
+  geom_point(data = tu, aes(x = bin_num + off, y = Estimate, color = ordine),
+             shape = 16, size = 3.2) +
+  scale_color_manual(values = cols, name = "Identity") +
+  # padding orizzontale per non far toccare Q2/Q10 il bordo
+  scale_x_continuous(
+    breaks = 1:5, labels = levels(plot_data$bin_label),
+    expand = expansion(mult = c(0.06, 0.06))  # <-- spazio ai lati
+  ) +
+  # taglio solo visivo su y (non drop dei geoms)
+  coord_cartesian(
+    xlim = c(0.7, 5.3),                           # <-- evita che l'asse copra Q2
+    ylim = c(min(plot_data$Q2.5)*0.98, max(plot_data$Q97.5)*1.02),
+    expand = FALSE
+  ) +
+  labs(x = "Bin (Quintiles)", y = "Predicted RT (s)") +
+  theme_classic() +
+  theme(
+    panel.grid.major.y = element_line(color = "grey92", linewidth = 0.3),
+    legend.position = "bottom",
+    legend.title = element_text(size = 10),
+    legend.text  = element_text(size = 9)
+  )
+
+
+```
+
+```{r,eval=TRUE}
+p
+```
+
+Modello con exGaussiana:
+
+```{r}
+#modello exGaussiano:
+form_exg <- bf(
+  rt ~ ordine * group + (1 | id_subj),         # mu (link = identity)
+  sigma ~ ordine * group + (1 | id_subj),      # sigma (link = log)
+  beta  ~ ordine * group + (1 | id_subj)       # tau  (link = log), chiamato "beta"
+)
+
+priors_exg <- c(
+  # Coefficienti (su TUTTI i dpar): deboli, centrati a 0
+  set_prior("student_t(3, 0, 1)", class = "b"),
+  # Intercetta MU (scala rt, sec) – molto larga
+  set_prior("student_t(3, 0.7, 2.5)", class = "Intercept"),
+  # Intercetta SIGMA (log-scale)
+  set_prior("student_t(3, 0, 2.5)", class = "Intercept", dpar = "sigma"),
+  # Intercetta BETA/TAU (log-scale) — versione del prof
+  set_prior("normal(1.7, 1.3)", class = "Intercept", dpar = "beta"),
+  # Varianze random
+  set_prior("student_t(3, 0, 2.5)", class = "sd")
+)
+
+
+
+if (!file.exists("fit_exg_go")) {
+ fit_exg <- brm(
+  formula = form_exg,
+  data    = df_go_pulito,
+  family  = exgaussian(),
+  prior   = priors_exg,
+  chains  = 4, iter = 4000, warmup = 1000, seed = 1,
+  control = list(adapt_delta = 0.99)
+)
+  saveRDS(fit_exg, "fit_exg_go")
+} else {
+  fit_exg <- readRDS("fit_exg_go")
+}
+
+```
+
+```{r,eval=TRUE}
+summary(fit_exg)
+pp_check(fit_exg, type = "dens_overlay", ndraws = 100)
+
+```
 
 <a href="pres_analisi_matching.html" class="btn btn-primary">← Torna indietro</a>

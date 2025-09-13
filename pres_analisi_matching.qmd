@@ -735,6 +735,23 @@ Per l’analisi delle risposte corrette (accuratezza), è stato utilizzato un **
 
 -   sd: student_t(3, 0, 1), per la variabilità inter-soggetto.
 
+    Confronto con Priors scettiche centrate sullo zero:
+
+-   **Intercept** → `student_t(3, 1.4, 1.0)`\
+    (prior sull’intercetta, sul **link** del modello)
+
+-   **b (identity_labelTU)** → `student_t(3, 0.8, 0.5)`\
+    (prior sul coefficiente di **Identity = TU**)
+
+-   **b (groupHSAM)** → `student_t(3, 0.0, 0.5)`\
+    (prior sul coefficiente di **Group = HSAM**)
+
+-   **b (identity_labelTU:groupHSAM)** → `student_t(3, 0, 1.0)` **\[MODIFICATA\]**\
+    (prior sull’**interazione** Identity×Group)
+
+-   **sd (random effects)** → `student_t(3, 0, 1)`\
+    (prior sulle **deviazioni standard** degli effetti casuali; in brms è implicitamente **half-t** perché vincolata a valori \> 0)
+
 ```{r}
 #| label: data-missed
 #| echo: false
@@ -760,7 +777,13 @@ priori_miss <- c(
   set_prior("student_t(3, 0, 0.5)", class="b", coef="groupHSAM"),          
   set_prior("student_t(3, -0.5, 0.5)", class="b", coef="identity_labelTU:groupHSAM")
 )
-
+priors_skeptical <- c(
+  prior(student_t(3, 1.4, 1.0), class = Intercept),
+  prior(student_t(3, 0.8, 0.5), class = b, coef = identity_labelTU),
+  prior(student_t(3, 0.0, 0.5), class = b, coef = groupHSAM),
+  prior(student_t(3, 0.0, 1.0), class = b, coef = identity_labelTU:groupHSAM),  # MODIFICATA
+  prior(student_t(3, 0, 1), class = sd)
+)
 ```
 
 Per le omissioni è stato utilizzato un modello analogo, con:
@@ -803,6 +826,23 @@ if (!file.exists("fit_acc_matching")) {
   fit_acc_matching <- readRDS("fit_acc_matching")
 }
 
+if (!file.exists("fit_acc_matching_skept")) {
+  fit_acc_matching <- brm(
+    acc ~ identity_label * group + (1 + identity_label | id_subj),
+    data = df_accuracy,
+    family = bernoulli(link="logit"),
+    prior = priors_skeptical,
+    chains = 4, iter = 4000, warmup = 1000,
+    cores = parallel::detectCores(),
+    control = list(adapt_delta = 0.99),
+    seed = 123
+  )
+  saveRDS(fit_acc_matching_skept, "fit_acc_matching_skept")
+} else {
+  fit_acc_matching_skept <- readRDS("fit_acc_matching_skept")
+}
+
+
 ```
 
 ```{r}
@@ -843,6 +883,12 @@ summary(fit_acc_matching, prob=.9)
 
 -   **Interazione (0.70, 90% CI \[0.06, 1.37\])**: evidenza di un vantaggio leggermente maggiore per i trial TU negli HSAM, seppure con ampia incertezza.
 
+**Modello con prior scettiche centrate su zero:**
+
+```{r}
+summary(fit_acc_matching_skept, prob=.9)
+```
+
 Modello relativo ai trial senza risposta:
 
 ```{r}
@@ -852,7 +898,7 @@ summary(fit_missed, prob=.9)
 
 -   **Intercept (–3.89, 90% CI \[–4.74, –3.10\])**: probabilità di omissione molto bassa nei controlli, condizione SCONOSCIUTO (logit –3.89 ≈ 2%)
 
--   **identity_labelTU (–0.99, 90% CI \[–1.85, –0.22\])**: nei trial TU i partecipanti hanno una probabilità minore di omissione rispetto a SCONOSCIUTO.
+-   **identity_labelTU (–0.99, 90% CI \[–1.85, –0.22\])**: nei trial TU i partecipanti gruppo CNTRL hanno una probabilità minore di omissione rispetto a SCONOSCIUTO.
 
 -   **groupHSAM (0.78, 90% CI \[–0.27, 1.89\])**: tendenza non conclusiva per quanto rigurda le differenze tra gruppi nei trial sconosciuto.
 
